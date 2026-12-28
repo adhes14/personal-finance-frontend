@@ -39,6 +39,7 @@ describe('exportJson domain', () => {
         categories: [],
         annual_plans: [],
         transactions: [],
+        debt_profiles: [],
         recurring_templates: [],
         reconciliation_checkpoints: [
           {
@@ -68,6 +69,7 @@ describe('exportJson domain', () => {
       base_currency: 'BOB',
     });
     expect(payload.summary.accounts).toBe(1);
+    expect(payload.summary.debt_profiles).toBe(0);
     expect(payload.summary.reconciliation_checkpoints).toBe(1);
     expect(payload.data.accounts).toHaveLength(1);
     expect(payload.data.accounts[0].id).toBe('a1');

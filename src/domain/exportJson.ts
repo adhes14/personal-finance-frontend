@@ -3,6 +3,7 @@ import type {
   Account,
   AnnualPlan,
   Category,
+  DebtProfile,
   ExchangeRate,
   ReconciliationCheckpoint,
   RecurringTemplate,
@@ -16,6 +17,7 @@ export interface FullExportCollections {
   categories: Category[];
   annual_plans: AnnualPlan[];
   transactions: Transaction[];
+  debt_profiles: DebtProfile[];
   recurring_templates: RecurringTemplate[];
   reconciliation_checkpoints: ReconciliationCheckpoint[];
 }
@@ -46,6 +48,7 @@ export function buildFullJsonExportPayload(
     categories: filterActive(collections.categories),
     annual_plans: filterActive(collections.annual_plans),
     transactions: filterActive(collections.transactions),
+    debt_profiles: filterActive(collections.debt_profiles ?? []),
     recurring_templates: filterActive(collections.recurring_templates),
     reconciliation_checkpoints: filterActive(collections.reconciliation_checkpoints),
   };
@@ -64,6 +67,7 @@ export function buildFullJsonExportPayload(
       categories: data.categories.length,
       annual_plans: data.annual_plans.length,
       transactions: data.transactions.length,
+      debt_profiles: data.debt_profiles.length,
       recurring_templates: data.recurring_templates.length,
       reconciliation_checkpoints: data.reconciliation_checkpoints.length,
     },
@@ -80,6 +84,7 @@ export async function readExportCollectionsFromDb(
     categories,
     annual_plans,
     transactions,
+    debt_profiles,
     recurring_templates,
     reconciliation_checkpoints,
   ] = await Promise.all([
@@ -88,6 +93,7 @@ export async function readExportCollectionsFromDb(
     database.categories.toArray(),
     database.annualPlans.toArray(),
     database.transactions.toArray(),
+    database.debtProfiles.toArray(),
     database.recurringTemplates.toArray(),
     database.reconciliationCheckpoints.toArray(),
   ]);
@@ -98,6 +104,7 @@ export async function readExportCollectionsFromDb(
     categories,
     annual_plans,
     transactions,
+    debt_profiles,
     recurring_templates,
     reconciliation_checkpoints,
   };

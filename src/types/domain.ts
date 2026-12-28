@@ -2,6 +2,16 @@ export type AccountType = 'cash' | 'bank' | 'savings' | 'investment' | 'debt';
 export type CategoryType = 'income' | 'expense' | 'savings' | 'investment' | 'debt';
 export type TransactionType = 'income' | 'expense' | 'transfer' | 'adjustment' | 'valuation';
 export type RecurringType = 'income' | 'expense' | 'transfer';
+export type DebtStatus = 'planned' | 'active' | 'settled';
+export type DebtScheduleType =
+  | 'bullet'
+  | 'equal_installments'
+  | 'french'
+  | 'german'
+  | 'interest_only';
+export type DebtInsuranceMode = 'none' | 'fixed_monthly' | 'percent_of_balance';
+export type DebtPrepaymentMode = 'reduce_installment' | 'reduce_term';
+export type DebtTransactionComponent = 'disbursement' | 'principal' | 'interest' | 'insurance';
 
 export interface UserProfile {
   id: string;
@@ -64,6 +74,32 @@ export interface Transaction extends SyncableRecord {
   transaction_date: string;
   note: string;
   recurring_template_id: string | null;
+  debt_profile_id?: string | null;
+  debt_payment_group_id?: string | null;
+  debt_component?: DebtTransactionComponent | null;
+}
+
+export interface DebtProfile extends SyncableRecord {
+  account_id: string;
+  name: string;
+  status: DebtStatus;
+  principal_amount: string;
+  annual_interest_rate: string;
+  term_months: number;
+  schedule_type: DebtScheduleType;
+  insurance_mode: DebtInsuranceMode;
+  insurance_value: string;
+  prepayment_mode: DebtPrepaymentMode;
+  disbursement_date: string;
+  first_payment_date: string;
+  disbursement_account_id: string | null;
+  principal_category_id: string;
+  interest_category_id: string | null;
+  insurance_category_id: string | null;
+  link_goal_on_payment: boolean;
+  auto_sync_plan: boolean;
+  settled_at: string | null;
+  note: string;
 }
 
 export interface RecurringTemplate extends SyncableRecord {

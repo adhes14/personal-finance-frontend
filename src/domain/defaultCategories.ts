@@ -28,6 +28,7 @@ export const DEFAULT_CATEGORY_TAXONOMY: DefaultCategorySpec[] = [
   { type: 'expense', name: 'Personal & Lifestyle', subcategories: ['Clothing', 'Entertainment', 'Subscriptions'] },
   { type: 'expense', name: 'Education' },
   { type: 'expense', name: 'Taxes & Fees' },
+  { type: 'expense', name: 'Financing Costs', subcategories: ['Loan Interest', 'Debt Insurance'] },
   { type: 'expense', name: 'Other Expenses' },
 
   // Savings
@@ -99,3 +100,88 @@ export async function seedStarterCategoriesLocally(
 
   return saveLocalRecordsBatch('categories', rows, database);
 }
+
+/**
+ * Ensures "Financing Costs" -> "Loan Interest" & "Debt Insurance" expense categories exist
+ * for users registered before debt management was added.
+ */
+export async function ensureFinancingCostCategories(
+  userId: string,
+  existingCategories: Category[],
+  database: FinanceDatabase = db,
+): Promise<{
+  parent: Category;
+  interest: Category;
+  insurance: Category;
+  created: Category[];
+}> {
+  const active = existingCategories.filter((c) => c.deleted_at === null && c.type === 'expense');
+  const norm = (s: string) => s.trim().toLowerCase();
+  const now = new Date().toISOString();
+  const created: Category[] = [];
+
+  let parent = active.find((c) => c.parent_id === null && norm(c.name) === 'financing costs');
+  if (!parent) {
+    const maxOrder = active
+      .filter((c) => c.parent_id === null)
+      .reduce((max, c) => Math.max(max, c.sort_order), 0);
+    parent = {
+      id: crypto.randomUUID(),
+      user_id: userId,
+      parent_id: null,
+      name: 'Financing Costs',
+      type: 'expense',
+      sort_order: maxOrder + 10,
+      is_archived: false,
+      created_at: now,
+      updated_at: now,
+      deleted_at: null,
+    };
+    created.push(parent);
+  }
+
+  let interest = active.find(
+    (c) => c.parent_id === parent!.id && norm(c.name) === 'loan interest',
+  );
+  if (!interest) {
+    interest = {
+      id: crypto.randomUUID(),
+      user_id: userId,
+      parent_id: parent.id,
+      name: 'Loan Interest',
+      type: 'expense',
+      sort_order: 10,
+      is_archived: false,
+      created_at: now,
+      updated_at: now,
+      deleted_at: null,
+    };
+    created.push(interest);
+  }
+
+  let insurance = active.find(
+    (c) => c.parent_id === parent!.id && norm(c.name) === 'debt insurance',
+  );
+  if (!insurance) {
+    insurance = {
+      id: crypto.randomUUID(),
+      user_id: userId,
+      parent_id: parent.id,
+      name: 'Debt Insurance',
+      type: 'expense',
+      sort_order: 20,
+      is_archived: false,
+      created_at: now,
+      updated_at: now,
+      deleted_at: null,
+    };
+    created.push(insurance);
+  }
+
+  if (created.length > 0) {
+    await saveLocalRecordsBatch('categories', created, database);
+  }
+
+  return { parent, interest, insurance, created };
+}
+

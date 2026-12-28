@@ -331,6 +331,9 @@ export function validateAndBuildTransaction(
           input.recurringTemplateId !== undefined
             ? input.recurringTemplateId
             : input.existing.recurring_template_id,
+        debt_profile_id: input.existing.debt_profile_id ?? null,
+        debt_payment_group_id: input.existing.debt_payment_group_id ?? null,
+        debt_component: input.existing.debt_component ?? null,
         updated_at: now,
         deleted_at: null,
       }
@@ -348,6 +351,9 @@ export function validateAndBuildTransaction(
         transaction_date: txDate,
         note,
         recurring_template_id: input.recurringTemplateId ?? null,
+        debt_profile_id: null,
+        debt_payment_group_id: null,
+        debt_component: null,
         created_at: now,
         updated_at: now,
         deleted_at: null,

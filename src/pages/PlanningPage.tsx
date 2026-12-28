@@ -1,10 +1,12 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Copy,
+  Landmark,
   RotateCcw,
   SlidersHorizontal,
   X,
@@ -24,6 +26,7 @@ import {
   type AnnualCategoryRow,
 } from '../domain/annualPlan';
 import { CATEGORY_TYPE_META } from '../domain/currencies';
+import { computePlannedDisbursementsByMonth } from '../domain/debts';
 import { formatAmount, validateDecimalInput } from '../domain/decimal';
 import type { Category, CategoryType } from '../types/domain';
 
@@ -81,10 +84,39 @@ export function PlanningPage() {
     [],
   );
 
+  const debtProfiles = useLiveQuery(
+    () => db.debtProfiles.filter((d) => d.deleted_at === null).toArray(),
+    [],
+    [],
+  );
+
+  const accounts = useLiveQuery(
+    () => db.accounts.filter((a) => a.deleted_at === null).toArray(),
+    [],
+    [],
+  );
+
+  const exchangeRates = useLiveQuery(
+    () => db.exchangeRates.filter((r) => r.deleted_at === null).toArray(),
+    [],
+    [],
+  );
+
   const planIndex = useMemo(() => buildAnnualPlanIndex(allPlans, year), [allPlans, year]);
   const summaries = useMemo(
     () => computeAnnualGridSummaries(categories, planIndex),
     [categories, planIndex],
+  );
+  const plannedDisbursements = useMemo(
+    () =>
+      computePlannedDisbursementsByMonth(
+        debtProfiles,
+        accounts,
+        year,
+        baseCurrency,
+        exchangeRates,
+      ),
+    [debtProfiles, accounts, year, baseCurrency, exchangeRates],
   );
 
   const prevYearCount = useMemo(
@@ -426,6 +458,60 @@ export function PlanningPage() {
             </p>
           </div>
         </div>
+
+        {/* Planned Loan Disbursements (Informational — Not counted as Income) */}
+        {plannedDisbursements.entries.length > 0 && (
+          <div className="rounded-xl border border-sky-500/30 bg-sky-500/5 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Landmark className="h-4 w-4 text-sky-300" />
+                <div>
+                  <p className="text-xs font-semibold text-sky-200">
+                    Planned Loan Disbursements ({year})
+                    <span className="ml-2 rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-medium text-sky-300">
+                      Not counted as Income
+                    </span>
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    Expected inflows total:{' '}
+                    <span className="font-mono text-sky-200">
+                      +{formatAmount(plannedDisbursements.annualTotal, 2, baseCurrency)}
+                    </span>
+                    {plannedDisbursements.missingRateUnits.length > 0 && (
+                      <span className="ml-2 text-amber-300">
+                        (missing FX rate for {plannedDisbursements.missingRateUnits.join(', ')})
+                      </span>
+                    )}
+                  </p>
+                </div>
+              </div>
+              <Link
+                to="/debts"
+                className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-2.5 py-1 text-[11px] font-medium text-sky-200 transition hover:bg-sky-500/20"
+              >
+                Manage / Confirm
+              </Link>
+            </div>
+            <div className="mt-3 grid grid-cols-3 gap-1.5 sm:grid-cols-6 lg:grid-cols-12">
+              {MONTH_LABELS_SHORT.map((label, idx) => {
+                const amt = plannedDisbursements.monthlyTotals[idx];
+                return (
+                  <div
+                    key={label}
+                    className={`rounded-lg border px-2 py-1 text-center font-mono text-[10px] ${
+                      amt > 0
+                        ? 'border-sky-500/40 bg-sky-500/15 text-sky-200'
+                        : 'border-slate-800/70 bg-slate-950/40 text-slate-600'
+                    }`}
+                  >
+                    <div className="font-sans text-[9px] uppercase text-slate-400">{label}</div>
+                    <div>{amt > 0 ? `+${formatAmount(amt, 0)}` : '—'}</div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {notice && (
           <div

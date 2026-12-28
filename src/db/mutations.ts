@@ -240,3 +240,73 @@ export async function softDeleteReconciliationAtomically(
   }
 }
 
+/**
+ * Atomically soft-deletes one or more transactions (e.g. a grouped debt payment)
+ * and optionally applies related writes (such as reverting a settled debt back to active)
+ * in a single Dexie read-write transaction.
+ */
+export async function softDeleteTransactionsByIdsAtomically(
+  transactionIds: string[],
+  extraWrites: MultiTableWrite[] = [],
+  database: FinanceDatabase = db,
+): Promise<void> {
+  if (transactionIds.length === 0 && extraWrites.length === 0) {
+    return;
+  }
+
+  const now = new Date().toISOString();
+  const normalizedExtra = extraWrites.map(({ table, record }) => ({
+    table,
+    record: {
+      ...record,
+      created_at: record.created_at || now,
+      updated_at: now,
+      deleted_at: record.deleted_at ?? null,
+    },
+  }));
+
+  const uniqueTables = new Set<DomainTableName>(['transactions']);
+  for (const w of normalizedExtra) {
+    uniqueTables.add(w.table);
+  }
+  const txTables = [
+    ...Array.from(uniqueTables).map((name) => database[name]),
+    database.syncOutbox,
+  ];
+
+  await database.transaction('rw', txTables, async () => {
+    for (const id of transactionIds) {
+      const existing = await database.transactions.get(id);
+      if (existing && existing.deleted_at === null) {
+        await database.transactions.put({
+          ...existing,
+          updated_at: now,
+          deleted_at: now,
+        });
+        await database.syncOutbox.add({
+          table: 'transactions',
+          recordId: id,
+          queuedAt: now,
+        });
+      }
+    }
+
+    for (const item of normalizedExtra) {
+      const table = database[item.table] as unknown as {
+        put(rec: SyncableRecord): Promise<string>;
+      };
+      await table.put(item.record);
+      await database.syncOutbox.add({
+        table: item.table,
+        recordId: item.record.id,
+        queuedAt: now,
+      });
+    }
+  });
+
+  if (database === db) {
+    notifyLocalMutation();
+  }
+}
+
+

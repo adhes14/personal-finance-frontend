@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Database,
   Download,
+  Landmark,
   Scale,
   ShieldCheck,
   Wifi,
@@ -149,6 +150,7 @@ export function WorkspaceHomePage() {
   const categories = useLiveQuery(() => db.categories.toArray(), [], []);
   const annualPlans = useLiveQuery(() => db.annualPlans.toArray(), [], []);
   const transactions = useLiveQuery(() => db.transactions.toArray(), [], []);
+  const debtProfiles = useLiveQuery(() => db.debtProfiles.toArray(), [], []);
   const exchangeRates = useLiveQuery(() => db.exchangeRates.toArray(), [], []);
   const reconciliationCheckpoints = useLiveQuery(
     () => db.reconciliationCheckpoints.toArray(),
@@ -175,6 +177,7 @@ export function WorkspaceHomePage() {
         categories,
         annualPlans,
         transactions,
+        debtProfiles,
         exchangeRates,
         reconciliationCheckpoints,
       }),
@@ -185,6 +188,7 @@ export function WorkspaceHomePage() {
       categories,
       annualPlans,
       transactions,
+      debtProfiles,
       exchangeRates,
       reconciliationCheckpoints,
     ],
@@ -422,10 +426,128 @@ export function WorkspaceHomePage() {
               {formatAmount(kpis.netBalanceActual, 2, baseCurrency)}
             </p>
             <p className="mt-1 font-mono text-[11px] text-slate-500">
-              Plan: {formatAmount(kpis.netBalancePlanned, 2, baseCurrency)}
+              After alloc.:{' '}
+              <span
+                className={
+                  kpis.cashflowAfterAllocationsActual >= 0 ? 'text-emerald-300' : 'text-amber-300'
+                }
+              >
+                {formatAmount(kpis.cashflowAfterAllocationsActual, 2, baseCurrency)}
+              </span>{' '}
+              · Plan: {formatAmount(kpis.cashflowAfterAllocationsPlanned, 2)}
             </p>
           </div>
         </section>
+
+        {/* Debt Overview Module */}
+        {(metrics.debtOverview.activeCount > 0 ||
+          metrics.debtOverview.plannedCount > 0 ||
+          metrics.debtOverview.settledCount > 0 ||
+          metrics.debtOverview.periodPrincipalPaid > 0 ||
+          metrics.debtOverview.periodInterestPaid > 0 ||
+          metrics.debtOverview.periodInsurancePaid > 0) && (
+          <section
+            aria-label="Debt overview"
+            className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5"
+          >
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Landmark className="h-4 w-4 text-amber-300" />
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-100">Debt Overview</h3>
+                  <p className="text-[11px] text-slate-400">
+                    {metrics.debtOverview.activeCount} active · {metrics.debtOverview.plannedCount}{' '}
+                    planned · {metrics.debtOverview.settledCount} settled
+                  </p>
+                </div>
+              </div>
+              <Link
+                to="/debts"
+                className="inline-flex items-center gap-1 text-xs font-medium text-emerald-300 hover:text-emerald-200"
+              >
+                Manage debts
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-3">
+              <div className="space-y-2 rounded-xl border border-slate-800/80 bg-slate-950/60 p-3.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-slate-400">Repayment Progress</span>
+                  <span className="font-mono font-semibold text-emerald-300">
+                    {Math.round(metrics.debtOverview.overallProgressPercent)}%
+                  </span>
+                </div>
+                <div className="h-2 overflow-hidden rounded-full bg-slate-800">
+                  <div
+                    className="h-full rounded-full bg-emerald-400 transition-all duration-300"
+                    style={{ width: `${metrics.debtOverview.overallProgressPercent}%` }}
+                  />
+                </div>
+                <p className="font-mono text-[11px] text-slate-400">
+                  Paid {formatAmount(metrics.debtOverview.totalPrincipalPaid, 2, baseCurrency)} /{' '}
+                  {formatAmount(metrics.debtOverview.totalOriginalPrincipal, 2)}
+                </p>
+              </div>
+
+              <div className="space-y-1.5 rounded-xl border border-slate-800/80 bg-slate-950/60 p-3.5">
+                <p className="text-xs text-slate-400">Paid in {metrics.periodLabel}</p>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-slate-400">Principal</span>
+                  <span className="font-mono font-semibold text-sky-300">
+                    {formatAmount(metrics.debtOverview.periodPrincipalPaid, 2, baseCurrency)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-slate-400">Interest + Insurance</span>
+                  <span className="font-mono font-semibold text-rose-300">
+                    {formatAmount(
+                      metrics.debtOverview.periodInterestPaid +
+                        metrics.debtOverview.periodInsurancePaid,
+                      2,
+                      baseCurrency,
+                    )}
+                  </span>
+                </div>
+              </div>
+
+              <div className="space-y-1.5 rounded-xl border border-slate-800/80 bg-slate-950/60 p-3.5">
+                <p className="text-xs text-slate-400">Next 30 Days</p>
+                {metrics.debtOverview.upcomingPayments.length === 0 &&
+                metrics.debtOverview.upcomingDisbursements.length === 0 ? (
+                  <p className="text-[11px] text-slate-500">No upcoming payments or disbursements.</p>
+                ) : (
+                  <ul className="space-y-1 text-[11px]">
+                    {metrics.debtOverview.upcomingPayments.slice(0, 2).map((ev) => (
+                      <li key={`p-${ev.profileId}`} className="flex items-center justify-between gap-2">
+                        <span className="truncate text-slate-200">
+                          Pay {ev.name} <span className="text-slate-500">({ev.date})</span>
+                        </span>
+                        <span className="shrink-0 font-mono text-amber-300">
+                          {ev.baseAmount !== null
+                            ? formatAmount(ev.baseAmount, 2, baseCurrency)
+                            : formatAmount(ev.nativeAmount, 2, ev.currencyUnit)}
+                        </span>
+                      </li>
+                    ))}
+                    {metrics.debtOverview.upcomingDisbursements.slice(0, 2).map((ev) => (
+                      <li key={`d-${ev.profileId}`} className="flex items-center justify-between gap-2">
+                        <span className="truncate text-slate-200">
+                          Disburse {ev.name} <span className="text-slate-500">({ev.date})</span>
+                        </span>
+                        <span className="shrink-0 font-mono text-sky-300">
+                          +{ev.baseAmount !== null
+                            ? formatAmount(ev.baseAmount, 2, baseCurrency)
+                            : formatAmount(ev.nativeAmount, 2, ev.currencyUnit)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+          </section>
+        )}
 
         {/* Module 2: Category Execution Breakdown with Accessible Tabs & Traffic Lights */}
         <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">

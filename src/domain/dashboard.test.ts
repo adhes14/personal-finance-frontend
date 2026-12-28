@@ -294,4 +294,97 @@ describe('dashboard domain', () => {
     expect(feb.kpis.expensePlanned).toBe(1000);
     expect(feb.executionByType.expense.trafficLight).toBe('yellow'); // 90%
   });
+
+  it('handles overpaid negative debt balances accurately and computes debtOverview & cashflowAfterAllocations', () => {
+    const accounts: Account[] = [
+      {
+        id: 'bank-1',
+        user_id: USER_ID,
+        name: 'Bank',
+        type: 'bank',
+        currency_unit: 'BOB',
+        precision: 2,
+        initial_balance: '1000.00',
+        is_archived: false,
+        created_at: TS,
+        updated_at: TS,
+        deleted_at: null,
+      },
+      {
+        id: 'debt-overpaid',
+        user_id: USER_ID,
+        name: 'Overpaid Card',
+        type: 'debt',
+        currency_unit: 'BOB',
+        precision: 2,
+        initial_balance: '-150.00',
+        is_archived: false,
+        created_at: TS,
+        updated_at: TS,
+        deleted_at: null,
+      },
+    ];
+
+    const res = computeDashboardMetrics({
+      period: { mode: 'specific_month', year: 2026, month: 3 },
+      baseCurrency: 'BOB',
+      accounts,
+      categories: [
+        makeCat('cat-inc', 'Salary', 'income'),
+        makeCat('cat-exp', 'Interest', 'expense'),
+        makeCat('cat-debt', 'Loan', 'debt'),
+      ],
+      annualPlans: [
+        makePlan('cat-inc', 2026, 3, '5000'),
+        makePlan('cat-exp', 2026, 3, '200'),
+        makePlan('cat-debt', 2026, 3, '1000'),
+      ],
+      transactions: [
+        makeTx({
+          type: 'income',
+          account_id: 'bank-1',
+          category_id: 'cat-inc',
+          amount: '5000',
+          transaction_date: '2026-03-01T12:00:00.000Z',
+        }),
+        {
+          ...makeTx({
+            type: 'transfer',
+            account_id: 'bank-1',
+            to_account_id: 'debt-overpaid',
+            category_id: 'cat-debt',
+            amount: '1000',
+            transaction_date: '2026-03-05T12:00:00.000Z',
+          }),
+          debt_profile_id: 'dp1',
+          debt_payment_group_id: 'g1',
+          debt_component: 'principal',
+        },
+        {
+          ...makeTx({
+            type: 'expense',
+            account_id: 'bank-1',
+            category_id: 'cat-exp',
+            amount: '120',
+            transaction_date: '2026-03-05T12:00:00.000Z',
+          }),
+          debt_profile_id: 'dp1',
+          debt_payment_group_id: 'g1',
+          debt_component: 'interest',
+        },
+      ],
+      exchangeRates: [],
+      reconciliationCheckpoints: [],
+      now: new Date('2026-03-10T12:00:00.000Z'),
+    });
+
+    // Overpaid debt (-150 - 1000 = -1150) reduces totalDebt and increases Net Worth
+    expect(res.kpis.totalDebt).toBe(-1150);
+    expect(res.kpis.totalAssets).toBe(4880); // 1000 + 5000 - 1000 - 120
+    expect(res.kpis.netWorth).toBe(6030); // 4880 - (-1150)
+    expect(res.kpis.netBalanceActual).toBe(4880);
+    expect(res.kpis.cashflowAfterAllocationsActual).toBe(3880); // 4880 - 1000
+    expect(res.debtOverview.periodPrincipalPaid).toBe(1000);
+    expect(res.debtOverview.periodInterestPaid).toBe(120);
+  });
 });
