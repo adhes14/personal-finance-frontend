@@ -29,6 +29,7 @@ import {
   normalizeDecimalString,
   validateDecimalInput,
 } from '../domain/decimal';
+import { computeAccountBalances } from '../domain/transactions';
 import type { Account, AccountType } from '../types/domain';
 
 type TypeFilter = 'all' | AccountType;
@@ -81,6 +82,17 @@ export function AccountsPage() {
     [],
   );
 
+  const transactions = useLiveQuery(
+    () => db.transactions.filter((t) => t.deleted_at === null).toArray(),
+    [],
+    [],
+  );
+
+  const liveBalances = useMemo(
+    () => computeAccountBalances(allAccounts, transactions),
+    [allAccounts, transactions],
+  );
+
   const summary = useMemo(() => {
     let assets = 0;
     let debt = 0;
@@ -88,7 +100,8 @@ export function AccountsPage() {
     const activeAccounts = allAccounts.filter((a) => !a.is_archived);
 
     for (const acc of activeAccounts) {
-      const conv = convertToBaseCurrency(acc.initial_balance, acc.currency_unit, baseCurrency, exchangeRates);
+      const currentBalance = liveBalances.get(acc.id) ?? Number(acc.initial_balance);
+      const conv = convertToBaseCurrency(currentBalance, acc.currency_unit, baseCurrency, exchangeRates);
       if (conv.missingRate || conv.converted === null) {
         missingUnits.add(acc.currency_unit.toUpperCase());
         continue;
@@ -108,7 +121,7 @@ export function AccountsPage() {
       netWorth: assets - debt,
       missingUnits: Array.from(missingUnits).sort(),
     };
-  }, [allAccounts, baseCurrency, exchangeRates]);
+  }, [allAccounts, liveBalances, baseCurrency, exchangeRates]);
 
   const filteredAccounts = useMemo(() => {
     return allAccounts
@@ -410,8 +423,11 @@ export function AccountsPage() {
           <div className="grid gap-3 md:grid-cols-2">
             {filteredAccounts.map((account) => {
               const meta = ACCOUNT_TYPE_META[account.type];
+              const currentBalance = liveBalances.get(account.id) ?? Number(account.initial_balance);
+              const initialBalanceNum = Number(account.initial_balance);
+              const hasTxDelta = Math.abs(currentBalance - initialBalanceNum) > 1e-9;
               const conv = convertToBaseCurrency(
-                account.initial_balance,
+                currentBalance,
                 account.currency_unit,
                 baseCurrency,
                 exchangeRates,
@@ -487,10 +503,15 @@ export function AccountsPage() {
 
                   <div className="mt-4 flex flex-wrap items-end justify-between gap-2 border-t border-slate-800/80 pt-3">
                     <div>
-                      <p className="text-[11px] text-slate-500">Initial Balance</p>
+                      <p className="text-[11px] text-slate-500">Current Balance</p>
                       <p className="font-mono text-base font-semibold text-slate-100">
-                        {formatAmount(account.initial_balance, account.precision, account.currency_unit)}
+                        {formatAmount(currentBalance, account.precision, account.currency_unit)}
                       </p>
+                      {hasTxDelta && (
+                        <p className="font-mono text-[10px] text-slate-500">
+                          Initial: {formatAmount(account.initial_balance, account.precision, account.currency_unit)}
+                        </p>
+                      )}
                     </div>
 
                     {!isBase && (

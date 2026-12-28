@@ -1,0 +1,875 @@
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Pause,
+  Pencil,
+  Play,
+  Plus,
+  Repeat,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { useAuth } from '../auth/AuthContext';
+import { AppLayout } from '../components/AppLayout';
+import { db } from '../db/database';
+import { saveLocalRecord, saveLocalRecordsBatch, softDeleteLocalRecord } from '../db/mutations';
+import { MONTH_LABELS_FULL } from '../domain/annualPlan';
+import { formatAmount, normalizeDecimalString, validateDecimalInput } from '../domain/decimal';
+import {
+  buildRecurringConfirmationBatch,
+  clampDayOfMonth,
+  getConfirmedTemplatesForMonth,
+} from '../domain/recurring';
+import {
+  buildCategorySelectOptions,
+  formatCategoryPath,
+  getCurrentYearMonth,
+  getGoalCategoryTypeForAccount,
+  isDualUnitTransfer,
+} from '../domain/transactions';
+import type { CategoryType, RecurringTemplate, RecurringType } from '../types/domain';
+
+interface DraftOverride {
+  selected: boolean;
+  amount: string;
+  toAmount: string;
+  date: string;
+}
+
+interface TemplateFormState {
+  name: string;
+  type: RecurringType;
+  accountId: string;
+  toAccountId: string;
+  categoryId: string;
+  defaultAmount: string;
+  dayOfMonth: number;
+  note: string;
+}
+
+export function RecurringPage() {
+  const { user } = useAuth();
+  const baseCurrency = user?.base_currency ?? 'USD';
+
+  const [selectedYM, setSelectedYM] = useState(getCurrentYearMonth);
+  const [drafts, setDrafts] = useState<Record<string, DraftOverride>>({});
+  const [notice, setNotice] = useState<{ kind: 'info' | 'warning'; text: string } | null>(null);
+  const [confirming, setConfirming] = useState(false);
+
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingTemplate, setEditingTemplate] = useState<RecurringTemplate | null>(null);
+  const [form, setForm] = useState<TemplateFormState>({
+    name: '',
+    type: 'expense',
+    accountId: '',
+    toAccountId: '',
+    categoryId: '',
+    defaultAmount: '',
+    dayOfMonth: 1,
+    note: '',
+  });
+  const [formError, setFormError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+
+  const accounts = useLiveQuery(
+    () => db.accounts.filter((a) => a.deleted_at === null).toArray(),
+    [],
+    [],
+  );
+  const categories = useLiveQuery(
+    () => db.categories.filter((c) => c.deleted_at === null).toArray(),
+    [],
+    [],
+  );
+  const exchangeRates = useLiveQuery(
+    () => db.exchangeRates.filter((r) => r.deleted_at === null).toArray(),
+    [],
+    [],
+  );
+  const templates = useLiveQuery(
+    () => db.recurringTemplates.filter((t) => t.deleted_at === null).toArray(),
+    [],
+    [],
+  );
+  const transactions = useLiveQuery(
+    () => db.transactions.filter((t) => t.deleted_at === null).toArray(),
+    [],
+    [],
+  );
+
+  const activeAccounts = useMemo(
+    () => accounts.filter((a) => !a.is_archived).sort((a, b) => a.name.localeCompare(b.name)),
+    [accounts],
+  );
+  const accountById = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
+
+  const sortedTemplates = useMemo(
+    () =>
+      [...templates].sort((a, b) => {
+        if (a.is_active !== b.is_active) return a.is_active ? -1 : 1;
+        if (a.day_of_month !== b.day_of_month) return a.day_of_month - b.day_of_month;
+        return a.name.localeCompare(b.name);
+      }),
+    [templates],
+  );
+
+  const activeTemplates = useMemo(
+    () => sortedTemplates.filter((t) => t.is_active),
+    [sortedTemplates],
+  );
+
+  const confirmedMap = useMemo(
+    () => getConfirmedTemplatesForMonth(transactions, selectedYM.year, selectedYM.month),
+    [transactions, selectedYM],
+  );
+
+  // Initialize draft values for pending templates whenever month or template list changes
+  useEffect(() => {
+    setDrafts((prev) => {
+      const next: Record<string, DraftOverride> = {};
+      for (const tpl of activeTemplates) {
+        const existing = prev[tpl.id];
+        const expectedDate = clampDayOfMonth(selectedYM.year, selectedYM.month, tpl.day_of_month);
+        if (existing && existing.date.slice(0, 7) === expectedDate.slice(0, 7)) {
+          next[tpl.id] = existing;
+        } else {
+          next[tpl.id] = {
+            selected: !confirmedMap.has(tpl.id),
+            amount: tpl.default_amount,
+            toAmount: '',
+            date: expectedDate,
+          };
+        }
+      }
+      return next;
+    });
+  }, [activeTemplates, selectedYM, confirmedMap]);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (modalOpen) {
+      if (!dialog.open) dialog.showModal();
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [modalOpen]);
+
+  const pendingSelectedCount = useMemo(
+    () =>
+      activeTemplates.filter(
+        (tpl) => !confirmedMap.has(tpl.id) && drafts[tpl.id]?.selected,
+      ).length,
+    [activeTemplates, confirmedMap, drafts],
+  );
+
+  function shiftMonth(delta: number) {
+    setSelectedYM((prev) => {
+      const d = new Date(Date.UTC(prev.year, prev.month - 1 + delta, 1));
+      return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1 };
+    });
+  }
+
+  async function handleConfirmBatch() {
+    if (!user) return;
+    const selectedItems = activeTemplates
+      .filter((tpl) => !confirmedMap.has(tpl.id) && drafts[tpl.id]?.selected)
+      .map((tpl) => {
+        const d = drafts[tpl.id];
+        return {
+          template: tpl,
+          amount: d.amount,
+          toAmount: d.toAmount || undefined,
+          transactionDate: d.date,
+        };
+      });
+
+    if (selectedItems.length === 0) return;
+
+    const result = buildRecurringConfirmationBatch(user.id, selectedItems, {
+      accounts,
+      categories,
+      exchangeRates,
+      baseCurrency,
+    });
+
+    if (result.errors.length > 0) {
+      setNotice({
+        kind: 'warning',
+        text: result.errors.map((e) => `${e.templateName}: ${e.message}`).join(' · '),
+      });
+      return;
+    }
+
+    setConfirming(true);
+    try {
+      await saveLocalRecordsBatch('transactions', result.transactions);
+      setNotice({
+        kind: 'info',
+        text: `Confirmed ${result.transactions.length} recurring ${result.transactions.length === 1 ? 'transaction' : 'transactions'} for ${MONTH_LABELS_FULL[selectedYM.month - 1]} ${selectedYM.year}.`,
+      });
+    } finally {
+      setConfirming(false);
+    }
+  }
+
+  function openCreateModal() {
+    const defaultFrom = activeAccounts[0]?.id ?? '';
+    const defaultTo = activeAccounts.find((a) => a.id !== defaultFrom)?.id ?? '';
+    setEditingTemplate(null);
+    setForm({
+      name: '',
+      type: 'expense',
+      accountId: defaultFrom,
+      toAccountId: defaultTo,
+      categoryId: '',
+      defaultAmount: '',
+      dayOfMonth: 1,
+      note: '',
+    });
+    setFormError(null);
+    setModalOpen(true);
+  }
+
+  function openEditModal(tpl: RecurringTemplate) {
+    setEditingTemplate(tpl);
+    setForm({
+      name: tpl.name,
+      type: tpl.type,
+      accountId: tpl.account_id,
+      toAccountId: tpl.to_account_id ?? '',
+      categoryId: tpl.category_id ?? '',
+      defaultAmount: tpl.default_amount,
+      dayOfMonth: tpl.day_of_month,
+      note: tpl.note,
+    });
+    setFormError(null);
+    setModalOpen(true);
+  }
+
+  const formFromAcc = accountById.get(form.accountId) ?? null;
+  const formToAcc = form.toAccountId ? (accountById.get(form.toAccountId) ?? null) : null;
+  const formGoalType: CategoryType | null =
+    form.type === 'transfer' ? getGoalCategoryTypeForAccount(formToAcc) : null;
+  const formCategoryTypeNeeded: CategoryType | null =
+    form.type === 'transfer' ? formGoalType : form.type;
+
+  const formCategoryOptions = useMemo(() => {
+    if (!formCategoryTypeNeeded) return [];
+    const includeArchived = editingTemplate?.category_id ? [editingTemplate.category_id] : [];
+    return buildCategorySelectOptions(categories, formCategoryTypeNeeded, includeArchived);
+  }, [categories, formCategoryTypeNeeded, editingTemplate?.category_id]);
+
+  async function handleSaveTemplate(e: FormEvent) {
+    e.preventDefault();
+    if (!user) return;
+    setFormError(null);
+
+    const name = form.name.trim();
+    if (!name) {
+      setFormError('Template name is required.');
+      return;
+    }
+    const fromAcc = accountById.get(form.accountId);
+    if (!fromAcc) {
+      setFormError('Select a valid account.');
+      return;
+    }
+
+    const amtErr = validateDecimalInput(form.defaultAmount, fromAcc.precision, {
+      allowNegative: false,
+      allowZero: false,
+    });
+    if (amtErr) {
+      setFormError(`Default amount: ${amtErr}`);
+      return;
+    }
+    const normalizedAmount = normalizeDecimalString(form.defaultAmount, fromAcc.precision);
+
+    let toAccountId: string | null = null;
+    let categoryId: string | null = null;
+
+    if (form.type === 'transfer') {
+      if (!form.toAccountId || form.toAccountId === form.accountId) {
+        setFormError('Select a different destination account.');
+        return;
+      }
+      toAccountId = form.toAccountId;
+      categoryId = formGoalType && form.categoryId ? form.categoryId : null;
+    } else {
+      if (!form.categoryId) {
+        setFormError(`Select a ${form.type} category.`);
+        return;
+      }
+      categoryId = form.categoryId;
+    }
+
+    const day = Math.max(1, Math.min(31, Math.trunc(Number(form.dayOfMonth) || 1)));
+    const now = new Date().toISOString();
+
+    const record: RecurringTemplate = editingTemplate
+      ? {
+          ...editingTemplate,
+          name,
+          type: form.type,
+          account_id: form.accountId,
+          to_account_id: toAccountId,
+          category_id: categoryId,
+          default_amount: normalizedAmount,
+          day_of_month: day,
+          note: form.note.trim(),
+        }
+      : {
+          id: crypto.randomUUID(),
+          user_id: user.id,
+          name,
+          type: form.type,
+          account_id: form.accountId,
+          to_account_id: toAccountId,
+          category_id: categoryId,
+          default_amount: normalizedAmount,
+          day_of_month: day,
+          note: form.note.trim(),
+          is_active: true,
+          created_at: now,
+          updated_at: now,
+          deleted_at: null,
+        };
+
+    setSaving(true);
+    try {
+      await saveLocalRecord('recurringTemplates', record);
+      setNotice({
+        kind: 'info',
+        text: editingTemplate
+          ? `Updated recurring template "${name}".`
+          : `Created recurring template "${name}".`,
+      });
+      setModalOpen(false);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <AppLayout>
+      <div className="space-y-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h2 className="text-lg font-semibold text-slate-100">Recurring Transactions</h2>
+            <p className="mt-0.5 text-xs text-slate-400">
+              Define repeating bills, salaries, and savings transfers, then confirm them in one batch each month.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={openCreateModal}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            New Template
+          </button>
+        </div>
+
+        {notice && (
+          <div
+            className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs ${
+              notice.kind === 'warning'
+                ? 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+                : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+            }`}
+          >
+            <span>{notice.text}</span>
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              aria-label="Dismiss"
+              className="opacity-70 hover:opacity-100"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Monthly Batch Confirmation */}
+        <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
+            <div className="flex items-center gap-3">
+              <div className="inline-flex items-center rounded-xl border border-slate-700 bg-slate-950 p-1">
+                <button
+                  type="button"
+                  onClick={() => shiftMonth(-1)}
+                  aria-label="Previous month"
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <span className="min-w-[130px] px-2 text-center text-xs font-semibold text-slate-100">
+                  {MONTH_LABELS_FULL[selectedYM.month - 1]} {selectedYM.year}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => shiftMonth(1)}
+                  aria-label="Next month"
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+              <span className="hidden text-xs text-slate-400 sm:inline">
+                Tweak amounts if needed before confirming the batch.
+              </span>
+            </div>
+
+            <button
+              type="button"
+              disabled={pendingSelectedCount === 0 || confirming}
+              onClick={() => void handleConfirmBatch()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              {confirming ? 'Confirming...' : `Confirm Selected (${pendingSelectedCount})`}
+            </button>
+          </div>
+
+          {activeTemplates.length === 0 ? (
+            <div className="py-10 text-center text-xs text-slate-500">
+              No active recurring templates yet. Create one to enable one-click monthly confirmation.
+            </div>
+          ) : (
+            <ul className="divide-y divide-slate-800/70">
+              {activeTemplates.map((tpl) => {
+                const confirmedTx = confirmedMap.get(tpl.id);
+                const fromAcc = accountById.get(tpl.account_id);
+                const toAcc = tpl.to_account_id ? accountById.get(tpl.to_account_id) : undefined;
+                const dualUnit = tpl.type === 'transfer' && isDualUnitTransfer(fromAcc, toAcc);
+                const draft = drafts[tpl.id] ?? {
+                  selected: false,
+                  amount: tpl.default_amount,
+                  toAmount: '',
+                  date: clampDayOfMonth(selectedYM.year, selectedYM.month, tpl.day_of_month),
+                };
+
+                return (
+                  <li
+                    key={tpl.id}
+                    className={`flex flex-wrap items-center justify-between gap-3 py-3 ${
+                      confirmedTx ? 'opacity-65' : ''
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-start gap-3">
+                      <input
+                        type="checkbox"
+                        disabled={Boolean(confirmedTx)}
+                        checked={confirmedTx ? true : draft.selected}
+                        onChange={(e) =>
+                          setDrafts((prev) => ({
+                            ...prev,
+                            [tpl.id]: { ...draft, selected: e.target.checked },
+                          }))
+                        }
+                        aria-label={`Select ${tpl.name}`}
+                        className="mt-1 h-4 w-4 accent-emerald-500"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-medium text-slate-100">{tpl.name}</span>
+                          {confirmedTx ? (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                              <CheckCircle2 className="h-3 w-3" />
+                              Confirmed
+                            </span>
+                          ) : (
+                            <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-300">
+                              Pending
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 text-xs text-slate-400">
+                          {fromAcc?.name ?? 'Account'}
+                          {tpl.type === 'transfer' && toAcc ? ` → ${toAcc.name}` : ''}
+                          {tpl.category_id
+                            ? ` · ${formatCategoryPath(tpl.category_id, categories)}`
+                            : ''}
+                        </p>
+                      </div>
+                    </div>
+
+                    {confirmedTx ? (
+                      <div className="text-right font-mono text-xs text-emerald-300">
+                        <p>
+                          {formatAmount(
+                            confirmedTx.amount,
+                            fromAcc?.precision ?? 2,
+                            fromAcc?.currency_unit,
+                          )}
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          {confirmedTx.transaction_date.slice(0, 10)}
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="date"
+                          aria-label={`${tpl.name} date`}
+                          value={draft.date}
+                          onChange={(e) =>
+                            setDrafts((prev) => ({
+                              ...prev,
+                              [tpl.id]: { ...draft, date: e.target.value },
+                            }))
+                          }
+                          className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200 outline-none focus:border-emerald-500"
+                        />
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            aria-label={`${tpl.name} amount`}
+                            value={draft.amount}
+                            onChange={(e) =>
+                              setDrafts((prev) => ({
+                                ...prev,
+                                [tpl.id]: { ...draft, amount: e.target.value },
+                              }))
+                            }
+                            className="w-28 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-right font-mono text-xs text-slate-100 outline-none focus:border-emerald-500"
+                          />
+                          <span className="text-[11px] font-mono text-slate-500">
+                            {fromAcc?.currency_unit.toUpperCase()}
+                          </span>
+                        </div>
+                        {dualUnit && toAcc && (
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              placeholder={`Received ${toAcc.currency_unit.toUpperCase()}`}
+                              aria-label={`${tpl.name} amount received`}
+                              value={draft.toAmount}
+                              onChange={(e) =>
+                                setDrafts((prev) => ({
+                                  ...prev,
+                                  [tpl.id]: { ...draft, toAmount: e.target.value },
+                                }))
+                              }
+                              className="w-28 rounded-lg border border-sky-500/40 bg-slate-950 px-2 py-1.5 text-right font-mono text-xs text-slate-100 outline-none focus:border-sky-400"
+                            />
+                            <span className="text-[11px] font-mono text-sky-400">
+                              {toAcc.currency_unit.toUpperCase()}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+
+        {/* All Templates Catalog */}
+        <section className="rounded-2xl border border-slate-800 bg-slate-900/40 p-5">
+          <div className="mb-3 flex items-center gap-2">
+            <Repeat className="h-4 w-4 text-violet-400" />
+            <h3 className="text-sm font-semibold text-slate-100">
+              All Templates ({sortedTemplates.length})
+            </h3>
+          </div>
+
+          {sortedTemplates.length === 0 ? (
+            <p className="text-xs text-slate-500">
+              Templates let you save items like salary, rent, utilities, internet, or loan installments.
+            </p>
+          ) : (
+            <ul className="divide-y divide-slate-800/70">
+              {sortedTemplates.map((tpl) => {
+                const fromAcc = accountById.get(tpl.account_id);
+                const toAcc = tpl.to_account_id ? accountById.get(tpl.to_account_id) : undefined;
+                return (
+                  <li
+                    key={tpl.id}
+                    className={`flex flex-wrap items-center justify-between gap-3 py-3 ${
+                      !tpl.is_active ? 'opacity-60' : ''
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-medium text-slate-100">{tpl.name}</span>
+                        <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] uppercase text-slate-400">
+                          {tpl.type}
+                        </span>
+                        <span className="text-[11px] text-slate-500">
+                          Day {tpl.day_of_month}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-xs text-slate-400">
+                        {fromAcc?.name ?? 'Account'}
+                        {tpl.type === 'transfer' && toAcc ? ` → ${toAcc.name}` : ''}
+                        {tpl.category_id
+                          ? ` · ${formatCategoryPath(tpl.category_id, categories)}`
+                          : ''}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-xs font-semibold text-slate-200">
+                        {formatAmount(
+                          tpl.default_amount,
+                          fromAcc?.precision ?? 2,
+                          fromAcc?.currency_unit,
+                        )}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void saveLocalRecord('recurringTemplates', {
+                            ...tpl,
+                            is_active: !tpl.is_active,
+                          })
+                        }
+                        title={tpl.is_active ? 'Pause template' : 'Resume template'}
+                        className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                      >
+                        {tpl.is_active ? (
+                          <Pause className="h-3.5 w-3.5" />
+                        ) : (
+                          <Play className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(tpl)}
+                        aria-label={`Edit ${tpl.name}`}
+                        className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void softDeleteLocalRecord('recurringTemplates', tpl.id)}
+                        aria-label={`Delete ${tpl.name}`}
+                        className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-rose-300"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      </div>
+
+      {/* Create/Edit Template Modal */}
+      <dialog
+        ref={dialogRef}
+        aria-labelledby="tpl-modal-title"
+        onClose={() => setModalOpen(false)}
+        {...({ closedby: 'any' } as Record<string, unknown>)}
+        className="m-auto w-[min(94vw,30rem)] rounded-2xl border border-slate-800 bg-slate-900 p-0 text-slate-100 shadow-2xl"
+      >
+        <form onSubmit={handleSaveTemplate} className="space-y-4 p-5">
+          <div className="flex items-center justify-between">
+            <h1 id="tpl-modal-title" className="text-base font-semibold text-slate-100">
+              {editingTemplate ? 'Edit Recurring Template' : 'New Recurring Template'}
+            </h1>
+            <button
+              type="button"
+              onClick={() => setModalOpen(false)}
+              aria-label="Close"
+              className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          {formError && (
+            <div className="flex items-start gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+              <span>{formError}</span>
+            </div>
+          )}
+
+          <div>
+            <label htmlFor="tpl-name" className="mb-1 block text-xs font-medium text-slate-300">
+              Name
+            </label>
+            <input
+              id="tpl-name"
+              type="text"
+              autoFocus
+              required
+              value={form.name}
+              onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
+              placeholder="e.g. Monthly Salary, Apartment Rent, Internet"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
+            />
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor="tpl-type" className="mb-1 block text-xs font-medium text-slate-300">
+                Type
+              </label>
+              <select
+                id="tpl-type"
+                value={form.type}
+                onChange={(e) =>
+                  setForm((p) => ({
+                    ...p,
+                    type: e.target.value as RecurringType,
+                    categoryId: '',
+                  }))
+                }
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
+              >
+                <option value="expense">Expense</option>
+                <option value="income">Income</option>
+                <option value="transfer">Transfer</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="tpl-day" className="mb-1 block text-xs font-medium text-slate-300">
+                Day of Month (1–31)
+              </label>
+              <input
+                id="tpl-day"
+                type="number"
+                min={1}
+                max={31}
+                value={form.dayOfMonth}
+                onChange={(e) =>
+                  setForm((p) => ({ ...p, dayOfMonth: Number(e.target.value) || 1 }))
+                }
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
+              />
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor="tpl-amount" className="mb-1 block text-xs font-medium text-slate-300">
+                Default Amount{' '}
+                {formFromAcc ? `(${formFromAcc.currency_unit.toUpperCase()})` : ''}
+              </label>
+              <input
+                id="tpl-amount"
+                type="text"
+                inputMode="decimal"
+                required
+                value={form.defaultAmount}
+                onChange={(e) => setForm((p) => ({ ...p, defaultAmount: e.target.value }))}
+                placeholder="0.00"
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-slate-100 outline-none focus:border-emerald-500"
+              />
+            </div>
+            <div>
+              <label htmlFor="tpl-account" className="mb-1 block text-xs font-medium text-slate-300">
+                {form.type === 'transfer' ? 'From Account' : 'Account'}
+              </label>
+              <select
+                id="tpl-account"
+                value={form.accountId}
+                onChange={(e) => setForm((p) => ({ ...p, accountId: e.target.value }))}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
+              >
+                {activeAccounts.map((acc) => (
+                  <option key={acc.id} value={acc.id}>
+                    {acc.name} ({acc.currency_unit.toUpperCase()})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {form.type === 'transfer' && (
+            <div>
+              <label htmlFor="tpl-to-account" className="mb-1 block text-xs font-medium text-slate-300">
+                To Account
+              </label>
+              <select
+                id="tpl-to-account"
+                value={form.toAccountId}
+                onChange={(e) => setForm((p) => ({ ...p, toAccountId: e.target.value, categoryId: '' }))}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
+              >
+                {activeAccounts
+                  .filter((a) => a.id !== form.accountId)
+                  .map((acc) => (
+                    <option key={acc.id} value={acc.id}>
+                      {acc.name} ({acc.currency_unit.toUpperCase()} · {acc.type})
+                    </option>
+                  ))}
+              </select>
+            </div>
+          )}
+
+          {formCategoryTypeNeeded && (
+            <div>
+              <label htmlFor="tpl-cat" className="mb-1 block text-xs font-medium text-slate-300">
+                {form.type === 'transfer'
+                  ? `Goal Category (optional · ${formCategoryTypeNeeded})`
+                  : 'Category'}
+              </label>
+              <select
+                id="tpl-cat"
+                required={form.type !== 'transfer'}
+                value={form.categoryId}
+                onChange={(e) => setForm((p) => ({ ...p, categoryId: e.target.value }))}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
+              >
+                <option value="">
+                  {form.type === 'transfer' ? 'No goal link' : 'Select category...'}
+                </option>
+                {formCategoryOptions.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div>
+            <label htmlFor="tpl-note" className="mb-1 block text-xs font-medium text-slate-300">
+              Note <span className="text-slate-500">(optional)</span>
+            </label>
+            <input
+              id="tpl-note"
+              type="text"
+              value={form.note}
+              onChange={(e) => setForm((p) => ({ ...p, note: e.target.value }))}
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setModalOpen(false)}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-60"
+            >
+              {saving ? 'Saving...' : editingTemplate ? 'Save Changes' : 'Create Template'}
+            </button>
+          </div>
+        </form>
+      </dialog>
+    </AppLayout>
+  );
+}

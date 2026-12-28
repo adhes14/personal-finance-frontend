@@ -2,10 +2,13 @@ import { Link } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   AlertTriangle,
+  ArrowLeftRight,
   ArrowRight,
+  CalendarRange,
   Coins,
   Database,
   FolderTree,
+  Repeat,
   ShieldCheck,
   Wallet,
   Wifi,
@@ -15,6 +18,7 @@ import { useAuth } from '../auth/AuthContext';
 import { AppLayout } from '../components/AppLayout';
 import { db } from '../db/database';
 import { convertToBaseCurrency, formatAmount } from '../domain/decimal';
+import { computeAccountBalances } from '../domain/transactions';
 import { useSync } from '../sync/SyncContext';
 
 export function WorkspaceHomePage() {
@@ -25,6 +29,12 @@ export function WorkspaceHomePage() {
 
   const accounts = useLiveQuery(
     () => db.accounts.filter((a) => a.deleted_at === null && !a.is_archived).toArray(),
+    [],
+    [],
+  );
+
+  const transactions = useLiveQuery(
+    () => db.transactions.filter((t) => t.deleted_at === null).toArray(),
     [],
     [],
   );
@@ -53,12 +63,15 @@ export function WorkspaceHomePage() {
     { acc: 0, rates: 0, cats: 0, plans: 0, txs: 0, rec: 0, recon: 0, outbox: 0 },
   );
 
+  const liveBalances = computeAccountBalances(accounts, transactions);
+
   let totalAssets = 0;
   let totalDebt = 0;
   const missingUnits = new Set<string>();
 
   for (const account of accounts) {
-    const conv = convertToBaseCurrency(account.initial_balance, account.currency_unit, baseCurrency, exchangeRates);
+    const currentBalance = liveBalances.get(account.id) ?? Number(account.initial_balance);
+    const conv = convertToBaseCurrency(currentBalance, account.currency_unit, baseCurrency, exchangeRates);
     if (conv.missingRate || conv.converted === null) {
       missingUnits.add(account.currency_unit.toUpperCase());
       continue;
@@ -78,9 +91,9 @@ export function WorkspaceHomePage() {
         <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <h2 className="text-lg font-semibold text-slate-100">Domain Setup Overview</h2>
+              <h2 className="text-lg font-semibold text-slate-100">Finance Workspace Overview</h2>
               <p className="mt-1 text-sm text-slate-400">
-                Manage accounts, currencies, manual exchange rates, and your 2-level category catalog offline-first.
+                Plan your year, log daily transactions, confirm recurring templates, and track live balances offline-first.
               </p>
             </div>
             <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300">
@@ -96,7 +109,7 @@ export function WorkspaceHomePage() {
                 {formatAmount(netWorth, 2, baseCurrency)}
               </p>
               <p className="mt-1 text-[11px] text-slate-500">
-                Based on initial balances &amp; manual rates
+                Live balances + manual reference rates
               </p>
             </div>
 
@@ -112,13 +125,13 @@ export function WorkspaceHomePage() {
             </div>
 
             <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4">
-              <p className="text-xs text-slate-400">Active Categories</p>
-              <p className="mt-1.5 text-lg font-semibold text-slate-100">{tableCounts.cats}</p>
+              <p className="text-xs text-slate-400">Transactions Logged</p>
+              <p className="mt-1.5 text-lg font-semibold text-slate-100">{tableCounts.txs}</p>
               <Link
-                to="/categories"
+                to="/transactions"
                 className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400 hover:text-emerald-300"
               >
-                Organize catalog <ArrowRight className="h-3 w-3" />
+                Open ledger <ArrowRight className="h-3 w-3" />
               </Link>
             </div>
 
@@ -161,6 +174,51 @@ export function WorkspaceHomePage() {
 
         <section className="grid gap-4 md:grid-cols-3">
           <Link
+            to="/planning"
+            className="group rounded-2xl border border-slate-800 bg-slate-900/60 p-5 transition hover:border-emerald-500/40 hover:bg-slate-900"
+          >
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400">
+              <CalendarRange className="h-5 w-5" />
+            </div>
+            <h3 className="mt-4 text-sm font-semibold text-slate-100 group-hover:text-emerald-300">
+              Annual Planning
+            </h3>
+            <p className="mt-1 text-xs text-slate-400">
+              Edit your 12-month budget grid with recurring defaults and per-month overrides.
+            </p>
+          </Link>
+
+          <Link
+            to="/transactions"
+            className="group rounded-2xl border border-slate-800 bg-slate-900/60 p-5 transition hover:border-emerald-500/40 hover:bg-slate-900"
+          >
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
+              <ArrowLeftRight className="h-5 w-5" />
+            </div>
+            <h3 className="mt-4 text-sm font-semibold text-slate-100 group-hover:text-emerald-300">
+              Transactions Ledger
+            </h3>
+            <p className="mt-1 text-xs text-slate-400">
+              Review monthly income, expenses, goal transfers, and dual-unit implicit rates.
+            </p>
+          </Link>
+
+          <Link
+            to="/recurring"
+            className="group rounded-2xl border border-slate-800 bg-slate-900/60 p-5 transition hover:border-emerald-500/40 hover:bg-slate-900"
+          >
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-500/15 text-violet-400">
+              <Repeat className="h-5 w-5" />
+            </div>
+            <h3 className="mt-4 text-sm font-semibold text-slate-100 group-hover:text-emerald-300">
+              Recurring Templates
+            </h3>
+            <p className="mt-1 text-xs text-slate-400">
+              Manage repeating bills and salaries, and confirm them all in one click each month.
+            </p>
+          </Link>
+
+          <Link
             to="/accounts"
             className="group rounded-2xl border border-slate-800 bg-slate-900/60 p-5 transition hover:border-emerald-500/40 hover:bg-slate-900"
           >
@@ -179,7 +237,7 @@ export function WorkspaceHomePage() {
             to="/currencies"
             className="group rounded-2xl border border-slate-800 bg-slate-900/60 p-5 transition hover:border-emerald-500/40 hover:bg-slate-900"
           >
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-500/15 text-teal-400">
               <Coins className="h-5 w-5" />
             </div>
             <h3 className="mt-4 text-sm font-semibold text-slate-100 group-hover:text-emerald-300">
@@ -194,7 +252,7 @@ export function WorkspaceHomePage() {
             to="/categories"
             className="group rounded-2xl border border-slate-800 bg-slate-900/60 p-5 transition hover:border-emerald-500/40 hover:bg-slate-900"
           >
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-500/15 text-violet-400">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-rose-500/15 text-rose-400">
               <FolderTree className="h-5 w-5" />
             </div>
             <h3 className="mt-4 text-sm font-semibold text-slate-100 group-hover:text-emerald-300">
