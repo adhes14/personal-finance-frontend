@@ -1,22 +1,30 @@
 import type { ReactNode } from 'react';
-import { LogOut, TrendingUp } from 'lucide-react';
+import { NavLink } from 'react-router-dom';
+import { Coins, FolderTree, LayoutDashboard, LogOut, TrendingUp, Wallet } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { SyncStatusBadge } from './SyncStatusBadge';
+
+const NAV_ITEMS = [
+  { to: '/', label: 'Overview', icon: LayoutDashboard, end: true },
+  { to: '/accounts', label: 'Accounts', icon: Wallet, end: false },
+  { to: '/categories', label: 'Categories', icon: FolderTree, end: false },
+  { to: '/currencies', label: 'Currencies', icon: Coins, end: false },
+];
 
 export function AppLayout({ children }: { children: ReactNode }) {
   const { user, logout } = useAuth();
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
-      <header className="sticky top-0 z-10 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-4 py-3">
+      <header className="sticky top-0 z-20 border-b border-slate-800/80 bg-slate-950/95 backdrop-blur">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400">
               <TrendingUp className="h-4 w-4" />
             </div>
             <div>
               <h1 className="text-sm font-semibold tracking-tight text-slate-100">Personal Finance</h1>
-              <p className="hidden text-[11px] text-slate-400 sm:block">Offline-first PWA · Phase 1</p>
+              <p className="hidden text-[11px] text-slate-400 sm:block">Offline-first PWA · Phase 2</p>
             </div>
           </div>
 
@@ -38,9 +46,31 @@ export function AppLayout({ children }: { children: ReactNode }) {
             </button>
           </div>
         </div>
+
+        <nav aria-label="Primary navigation" className="border-t border-slate-800/70 bg-slate-950/80">
+          <div className="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-4 py-1.5">
+            {NAV_ITEMS.map(({ to, label, icon: Icon, end }) => (
+              <NavLink
+                key={to}
+                to={to}
+                end={end}
+                className={({ isActive }) =>
+                  `inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                    isActive
+                      ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-inset ring-emerald-500/30'
+                      : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-100'
+                  }`
+                }
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span>{label}</span>
+              </NavLink>
+            ))}
+          </div>
+        </nav>
       </header>
 
-      <main className="mx-auto max-w-5xl px-4 py-6">{children}</main>
+      <main className="mx-auto max-w-6xl px-4 py-6">{children}</main>
     </div>
   );
 }
