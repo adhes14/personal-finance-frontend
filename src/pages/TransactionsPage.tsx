@@ -370,6 +370,11 @@ export function TransactionsPage() {
                             {fromAcc?.name ?? 'Deleted account'}
                             {isTransfer && toAcc ? ` → ${toAcc.name}` : ''}
                           </span>
+                          {tx.debt_component && (
+                            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium capitalize text-amber-300">
+                              Debt · {tx.debt_component}
+                            </span>
+                          )}
                           {tx.note && <span className="text-slate-500">· {tx.note}</span>}
                         </div>
                       </div>

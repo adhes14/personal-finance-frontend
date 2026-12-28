@@ -5,6 +5,7 @@ import { QuickAddProvider } from './components/QuickAddContext';
 import { AccountsPage } from './pages/AccountsPage';
 import { CategoriesPage } from './pages/CategoriesPage';
 import { CurrenciesPage } from './pages/CurrenciesPage';
+import { DebtsPage } from './pages/DebtsPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { LoginPage } from './pages/LoginPage';
 import { PlanningPage } from './pages/PlanningPage';
@@ -40,6 +41,14 @@ export function App() {
                 element={
                   <ProtectedRoute>
                     <PlanningPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/debts"
+                element={
+                  <ProtectedRoute>
+                    <DebtsPage />
                   </ProtectedRoute>
                 }
               />

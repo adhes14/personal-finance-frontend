@@ -3,18 +3,20 @@ import type {
   AnnualPlan,
   Category,
   CategoryType,
+  DebtProfile,
   ExchangeRate,
   ReconciliationCheckpoint,
   Transaction,
 } from '../types/domain';
 import { buildAnnualPlanIndex, MONTH_LABELS_SHORT } from './annualPlan';
+import { computeDebtProgress } from './debts';
 import { convertToBaseCurrency } from './decimal';
 import {
   getLatestCheckpointByAccount,
   getReconciliationHealth,
   type ReconciliationHealthInfo,
 } from './reconciliation';
-import { computeAccountBalances, getTransactionBaseAmount, getTransactionYearMonth } from './transactions';
+import { computeAccountBalances, getTransactionBaseAmount, getTransactionYearMonth, toDateInputValue } from './transactions';
 
 export type DashboardPeriodMode = 'current_month' | 'specific_month' | 'ytd';
 
@@ -67,6 +69,33 @@ export interface AccountHealthItem {
   health: ReconciliationHealthInfo;
 }
 
+export interface UpcomingDebtEvent {
+  profileId: string;
+  name: string;
+  kind: 'payment' | 'disbursement';
+  date: string; // YYYY-MM-DD
+  baseAmount: number | null;
+  nativeAmount: number;
+  currencyUnit: string;
+  missingRate: boolean;
+}
+
+export interface DebtOverviewMetrics {
+  activeCount: number;
+  plannedCount: number;
+  settledCount: number;
+  totalOriginalPrincipal: number;
+  totalRemainingPrincipal: number;
+  totalPrincipalPaid: number;
+  overallProgressPercent: number;
+  periodPrincipalPaid: number;
+  periodInterestPaid: number;
+  periodInsurancePaid: number;
+  upcomingPayments: UpcomingDebtEvent[];
+  upcomingDisbursements: UpcomingDebtEvent[];
+  missingRateUnits: string[];
+}
+
 export interface DashboardKpis {
   netWorth: number;
   totalAssets: number;
@@ -80,6 +109,8 @@ export interface DashboardKpis {
   netBalancePlanned: number; // incomePlanned - expensePlanned
   allocationsActual: number; // savings + investment + debt goal transfers
   allocationsPlanned: number;
+  cashflowAfterAllocationsActual: number; // incomeActual - expenseActual - allocationsActual
+  cashflowAfterAllocationsPlanned: number; // incomePlanned - expensePlanned - allocationsPlanned
   savingsActual: number;
   savingsPlanned: number;
 }
@@ -88,6 +119,7 @@ export interface DashboardMetrics {
   periodLabel: string;
   monthsIncluded: number[];
   kpis: DashboardKpis;
+  debtOverview: DebtOverviewMetrics;
   executionByType: Record<CategoryType, CategoryTypeExecution>;
   annualEvolution: MonthlyEvolutionPoint[];
   accountHealth: AccountHealthItem[];
@@ -100,6 +132,7 @@ export interface ComputeDashboardInput {
   categories: Category[];
   annualPlans: AnnualPlan[];
   transactions: Transaction[];
+  debtProfiles?: DebtProfile[];
   exchangeRates: ExchangeRate[];
   reconciliationCheckpoints: ReconciliationCheckpoint[];
   now?: Date;
@@ -195,6 +228,7 @@ export function computeDashboardMetrics(input: ComputeDashboardInput): Dashboard
     categories,
     annualPlans,
     transactions,
+    debtProfiles = [],
     exchangeRates,
     reconciliationCheckpoints,
     now = new Date(),
@@ -222,6 +256,10 @@ export function computeDashboardMetrics(input: ComputeDashboardInput): Dashboard
   const monthlyActualIncome = Array(12).fill(0) as number[];
   const monthlyPlannedExpense = Array(12).fill(0) as number[];
   const monthlyActualExpense = Array(12).fill(0) as number[];
+
+  let periodPrincipalPaid = 0;
+  let periodInterestPaid = 0;
+  let periodInsurancePaid = 0;
 
   // Accumulate planned amounts across the full year and selected period
   for (const [categoryId, byMonth] of planIndex.entries()) {
@@ -253,6 +291,12 @@ export function computeDashboardMetrics(input: ComputeDashboardInput): Dashboard
 
     const baseVal = getTransactionBaseAmount(tx);
     if (!Number.isFinite(baseVal)) continue;
+
+    if (monthSet.has(ym.month) && tx.debt_component) {
+      if (tx.debt_component === 'principal') periodPrincipalPaid += baseVal;
+      if (tx.debt_component === 'interest') periodInterestPaid += baseVal;
+      if (tx.debt_component === 'insurance') periodInsurancePaid += baseVal;
+    }
 
     if (tx.type === 'income') {
       monthlyActualIncome[ym.month - 1] += baseVal;
@@ -369,7 +413,7 @@ export function computeDashboardMetrics(input: ComputeDashboardInput): Dashboard
       if (conv.missingRate || conv.converted === null) {
         missingSet.add(account.currency_unit.toUpperCase());
       } else if (account.type === 'debt') {
-        totalDebt += Math.abs(conv.converted);
+        totalDebt += conv.converted;
       } else {
         totalAssets += conv.converted;
       }
@@ -385,6 +429,88 @@ export function computeDashboardMetrics(input: ComputeDashboardInput): Dashboard
       };
     })
     .sort((a, b) => a.account.name.localeCompare(b.account.name));
+
+  // Debt Overview aggregation across non-deleted debtProfiles
+  const todayStr = toDateInputValue(now.toISOString());
+  const in30DaysMs = now.getTime() + 30 * 24 * 60 * 60 * 1000;
+  const in30DaysStr = toDateInputValue(new Date(in30DaysMs).toISOString());
+
+  let activeCount = 0;
+  let plannedCount = 0;
+  let settledCount = 0;
+  let totalOriginalPrincipal = 0;
+  let totalRemainingPrincipal = 0;
+  let totalPrincipalPaid = 0;
+  const debtMissingSet = new Set<string>();
+  const upcomingPayments: UpcomingDebtEvent[] = [];
+  const upcomingDisbursements: UpcomingDebtEvent[] = [];
+
+  for (const profile of debtProfiles) {
+    if (profile.deleted_at !== null) continue;
+    if (profile.status === 'planned') plannedCount++;
+    else if (profile.status === 'active') activeCount++;
+    else if (profile.status === 'settled') settledCount++;
+
+    const progress = computeDebtProgress(profile, accounts, transactions, liveBalances);
+    const unit = (progress.account?.currency_unit ?? baseCurrency).toUpperCase();
+
+    if (profile.status === 'active' || profile.status === 'settled') {
+      const origConv = convertToBaseCurrency(progress.originalPrincipal, unit, baseCurrency, exchangeRates);
+      const remConv = convertToBaseCurrency(progress.remainingPrincipal, unit, baseCurrency, exchangeRates);
+      const paidConv = convertToBaseCurrency(progress.principalPaid, unit, baseCurrency, exchangeRates);
+      if (origConv.missingRate || origConv.converted === null) {
+        debtMissingSet.add(unit);
+      } else {
+        totalOriginalPrincipal += origConv.converted;
+        totalRemainingPrincipal += remConv.converted ?? 0;
+        totalPrincipalPaid += paidConv.converted ?? 0;
+      }
+    }
+
+    if (profile.status === 'active' && progress.nextInstallment) {
+      const next = progress.nextInstallment;
+      if (next.date >= todayStr && next.date <= in30DaysStr) {
+        const conv = convertToBaseCurrency(next.total, unit, baseCurrency, exchangeRates);
+        if (conv.missingRate) debtMissingSet.add(unit);
+        upcomingPayments.push({
+          profileId: profile.id,
+          name: profile.name,
+          kind: 'payment',
+          date: next.date,
+          nativeAmount: next.total,
+          baseAmount: conv.converted,
+          currencyUnit: unit,
+          missingRate: conv.missingRate,
+        });
+      }
+    }
+
+    if (profile.status === 'planned') {
+      const dDate = toDateInputValue(profile.disbursement_date);
+      if (dDate >= todayStr && dDate <= in30DaysStr) {
+        const conv = convertToBaseCurrency(progress.originalPrincipal, unit, baseCurrency, exchangeRates);
+        if (conv.missingRate) debtMissingSet.add(unit);
+        upcomingDisbursements.push({
+          profileId: profile.id,
+          name: profile.name,
+          kind: 'disbursement',
+          date: dDate,
+          nativeAmount: progress.originalPrincipal,
+          baseAmount: conv.converted,
+          currencyUnit: unit,
+          missingRate: conv.missingRate,
+        });
+      }
+    }
+  }
+
+  upcomingPayments.sort((a, b) => a.date.localeCompare(b.date));
+  upcomingDisbursements.sort((a, b) => a.date.localeCompare(b.date));
+
+  const overallProgressPercent =
+    totalOriginalPrincipal > 0
+      ? Math.min(100, Math.max(0, (totalPrincipalPaid / totalOriginalPrincipal) * 100))
+      : 0;
 
   // Include uncategorized income/expenses in top KPIs if any exist in the period
   let periodIncomeActual = 0;
@@ -404,6 +530,8 @@ export function computeDashboardMetrics(input: ComputeDashboardInput): Dashboard
     executionByType.savings.planned +
     executionByType.investment.planned +
     executionByType.debt.planned;
+  const netBalanceActual = periodIncomeActual - periodExpenseActual;
+  const netBalancePlanned = incomePlanned - expensePlanned;
 
   return {
     periodLabel,
@@ -417,12 +545,29 @@ export function computeDashboardMetrics(input: ComputeDashboardInput): Dashboard
       incomePlanned,
       expenseActual: periodExpenseActual,
       expensePlanned,
-      netBalanceActual: periodIncomeActual - periodExpenseActual,
-      netBalancePlanned: incomePlanned - expensePlanned,
+      netBalanceActual,
+      netBalancePlanned,
       allocationsActual,
       allocationsPlanned,
+      cashflowAfterAllocationsActual: netBalanceActual - allocationsActual,
+      cashflowAfterAllocationsPlanned: netBalancePlanned - allocationsPlanned,
       savingsActual: executionByType.savings.actual,
       savingsPlanned: executionByType.savings.planned,
+    },
+    debtOverview: {
+      activeCount,
+      plannedCount,
+      settledCount,
+      totalOriginalPrincipal,
+      totalRemainingPrincipal,
+      totalPrincipalPaid,
+      overallProgressPercent,
+      periodPrincipalPaid,
+      periodInterestPaid,
+      periodInsurancePaid,
+      upcomingPayments,
+      upcomingDisbursements,
+      missingRateUnits: Array.from(debtMissingSet).sort(),
     },
     executionByType,
     annualEvolution,

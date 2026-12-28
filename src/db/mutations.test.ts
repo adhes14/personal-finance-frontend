@@ -5,9 +5,10 @@ import {
   saveLocalRecordsMultiTable,
   softDeleteLocalRecord,
   softDeleteReconciliationAtomically,
+  softDeleteTransactionsByIdsAtomically,
 } from './mutations';
 import { wipeLocalDatabase } from './wipe';
-import type { Account, ReconciliationCheckpoint, Transaction } from '../types/domain';
+import type { Account, DebtProfile, ReconciliationCheckpoint, Transaction } from '../types/domain';
 
 describe('local mutations and wipe', () => {
   let testDb: FinanceDatabase;
@@ -154,6 +155,106 @@ describe('local mutations and wipe', () => {
     expect((await testDb.transactions.get(txId))?.deleted_at).not.toBeNull();
     expect((await testDb.reconciliationCheckpoints.get(cpId))?.deleted_at).not.toBeNull();
     expect(await testDb.syncOutbox.count()).toBe(4);
+  });
+
+  it('soft-deletes grouped debt payment transactions and reverts debt status atomically', async () => {
+    const userId = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const tx1Id = crypto.randomUUID();
+    const tx2Id = crypto.randomUUID();
+    const dpId = crypto.randomUUID();
+
+    const tx1: Transaction = {
+      id: tx1Id,
+      user_id: userId,
+      type: 'transfer',
+      account_id: 'bank',
+      to_account_id: 'debt',
+      category_id: 'cat-p',
+      amount: '1000.00',
+      to_amount: '1000.00',
+      frozen_exchange_rate: '1.00000000',
+      implicit_rate: null,
+      transaction_date: now,
+      note: 'Principal',
+      recurring_template_id: null,
+      debt_profile_id: dpId,
+      debt_payment_group_id: 'grp1',
+      debt_component: 'principal',
+      created_at: now,
+      updated_at: now,
+      deleted_at: null,
+    };
+    const tx2: Transaction = {
+      id: tx2Id,
+      user_id: userId,
+      type: 'expense',
+      account_id: 'bank',
+      to_account_id: null,
+      category_id: 'cat-i',
+      amount: '50.00',
+      to_amount: null,
+      frozen_exchange_rate: '1.00000000',
+      implicit_rate: null,
+      transaction_date: now,
+      note: 'Interest',
+      recurring_template_id: null,
+      debt_profile_id: dpId,
+      debt_payment_group_id: 'grp1',
+      debt_component: 'interest',
+      created_at: now,
+      updated_at: now,
+      deleted_at: null,
+    };
+    const dp: DebtProfile = {
+      id: dpId,
+      user_id: userId,
+      account_id: 'debt',
+      name: 'Loan',
+      status: 'settled',
+      principal_amount: '1000.00',
+      annual_interest_rate: '12',
+      term_months: 1,
+      schedule_type: 'bullet',
+      insurance_mode: 'none',
+      insurance_value: '0',
+      prepayment_mode: 'reduce_installment',
+      disbursement_date: now,
+      first_payment_date: now,
+      disbursement_account_id: 'bank',
+      principal_category_id: 'cat-p',
+      interest_category_id: 'cat-i',
+      insurance_category_id: null,
+      link_goal_on_payment: true,
+      auto_sync_plan: true,
+      settled_at: now,
+      note: '',
+      created_at: now,
+      updated_at: now,
+      deleted_at: null,
+    };
+
+    await saveLocalRecordsMultiTable(
+      [
+        { table: 'transactions', record: tx1 },
+        { table: 'transactions', record: tx2 },
+        { table: 'debtProfiles', record: dp },
+      ],
+      testDb,
+    );
+
+    const existingDp = (await testDb.debtProfiles.get(dpId))!;
+    const revertedDp: DebtProfile = { ...existingDp, status: 'active', settled_at: null };
+    await softDeleteTransactionsByIdsAtomically(
+      [tx1Id, tx2Id],
+      [{ table: 'debtProfiles', record: revertedDp }],
+      testDb,
+    );
+
+    expect((await testDb.transactions.get(tx1Id))?.deleted_at).not.toBeNull();
+    expect((await testDb.transactions.get(tx2Id))?.deleted_at).not.toBeNull();
+    expect((await testDb.debtProfiles.get(dpId))?.status).toBe('active');
+    expect((await testDb.debtProfiles.get(dpId))?.settled_at).toBeNull();
   });
 });
 

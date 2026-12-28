@@ -6,6 +6,7 @@ import {
   CalendarRange,
   Coins,
   FolderTree,
+  Landmark,
   LayoutDashboard,
   LogOut,
   Repeat,
@@ -21,6 +22,7 @@ import { SyncStatusBadge } from './SyncStatusBadge';
 const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/planning', label: 'Planning', icon: CalendarRange, end: false },
+  { to: '/debts', label: 'Debts', icon: Landmark, end: false },
   { to: '/transactions', label: 'Transactions', icon: ArrowLeftRight, end: false },
   { to: '/recurring', label: 'Recurring', icon: Repeat, end: false },
   { to: '/reconcile', label: 'Reconcile', icon: Scale, end: false },

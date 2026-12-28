@@ -686,7 +686,7 @@ export function AccountsPage() {
                 />
                 <p className="mt-1 text-[11px] text-slate-500">
                   {form.type === 'debt'
-                    ? 'Enter your current balance owed (positive numbers are subtracted from Net Worth).'
+                    ? 'Enter your current balance owed (positive reduces Net Worth; negative reflects overpayment/credit).'
                     : `Supports up to ${form.precision} decimal ${form.precision === 1 ? 'place' : 'places'}.`}
                 </p>
               </div>
