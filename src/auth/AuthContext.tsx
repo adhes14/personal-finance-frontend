@@ -9,6 +9,7 @@ interface AuthContextValue {
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
   register: (email: string, password: string, baseCurrency: string) => Promise<void>;
+  updateBaseCurrency: (baseCurrency: string) => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -103,6 +104,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [setSyncActive, syncNow],
   );
 
+  const updateBaseCurrency = useCallback(async (baseCurrency: string) => {
+    const updated = await apiClient.updateBaseCurrency(baseCurrency);
+    writeCachedUser(updated);
+    setUser(updated);
+  }, []);
+
   const logout = useCallback(async () => {
     cancelPendingTimer();
     setSyncActive(false);
@@ -122,8 +129,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [cancelPendingTimer, refreshMeta, setSyncActive]);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ user, loading, login, register, logout }),
-    [user, loading, login, register, logout],
+    () => ({ user, loading, login, register, updateBaseCurrency, logout }),
+    [user, loading, login, register, updateBaseCurrency, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -148,6 +148,18 @@ export const apiClient = {
     return data.user;
   },
 
+  async updateBaseCurrency(baseCurrency: string): Promise<UserProfile> {
+    const res = await authenticatedFetch('/api/v1/auth/me', {
+      method: 'PATCH',
+      body: JSON.stringify({ base_currency: baseCurrency }),
+    });
+    if (!res.ok) {
+      throw new ApiError(await parseErrorMessage(res), res.status);
+    }
+    const data = (await res.json()) as { user: UserProfile };
+    return data.user;
+  },
+
   async requestPasswordReset(email: string): Promise<string> {
     const res = await fetch(`${API_BASE_URL}/api/v1/auth/password-reset/request`, {
       method: 'POST',

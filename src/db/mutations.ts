@@ -56,6 +56,49 @@ export async function saveLocalRecord<T extends SyncableRecord>(
 }
 
 /**
+ * Atomically saves multiple domain records to IndexedDB and enqueues all of them
+ * in syncOutbox within a single Dexie read-write transaction.
+ */
+export async function saveLocalRecordsBatch<T extends SyncableRecord>(
+  tableName: DomainTableName,
+  records: T[],
+  database: FinanceDatabase = db,
+): Promise<T[]> {
+  if (records.length === 0) {
+    return [];
+  }
+
+  const now = new Date().toISOString();
+  const normalized: T[] = records.map((record) => ({
+    ...record,
+    created_at: record.created_at || now,
+    updated_at: now,
+    deleted_at: record.deleted_at ?? null,
+  }));
+
+  const table = database[tableName] as unknown as {
+    bulkPut(items: T[]): Promise<string>;
+  };
+
+  await database.transaction('rw', [database[tableName], database.syncOutbox], async () => {
+    await table.bulkPut(normalized);
+    await database.syncOutbox.bulkAdd(
+      normalized.map((item) => ({
+        table: tableName,
+        recordId: item.id,
+        queuedAt: now,
+      })),
+    );
+  });
+
+  if (database === db) {
+    notifyLocalMutation();
+  }
+
+  return normalized;
+}
+
+/**
  * Soft-deletes a domain record (setting deleted_at and updated_at) and enqueues it
  * in syncOutbox so deletion propagates across devices via LWW.
  */
