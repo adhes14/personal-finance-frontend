@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   LogOut,
   Repeat,
+  Scale,
   TrendingUp,
   Wallet,
 } from 'lucide-react';
@@ -18,10 +19,11 @@ import { QuickAddTransactionModal } from './QuickAddTransactionModal';
 import { SyncStatusBadge } from './SyncStatusBadge';
 
 const NAV_ITEMS = [
-  { to: '/', label: 'Overview', icon: LayoutDashboard, end: true },
+  { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/planning', label: 'Planning', icon: CalendarRange, end: false },
   { to: '/transactions', label: 'Transactions', icon: ArrowLeftRight, end: false },
   { to: '/recurring', label: 'Recurring', icon: Repeat, end: false },
+  { to: '/reconcile', label: 'Reconcile', icon: Scale, end: false },
   { to: '/accounts', label: 'Accounts', icon: Wallet, end: false },
   { to: '/categories', label: 'Categories', icon: FolderTree, end: false },
   { to: '/currencies', label: 'Currencies', icon: Coins, end: false },
@@ -41,7 +43,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
             </div>
             <div>
               <h1 className="text-sm font-semibold tracking-tight text-slate-100">Personal Finance</h1>
-              <p className="hidden text-[11px] text-slate-400 sm:block">Offline-first PWA · Phase 3</p>
+              <p className="hidden text-[11px] text-slate-400 sm:block">Offline-first PWA · Phase 4</p>
             </div>
           </div>
 

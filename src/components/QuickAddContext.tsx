@@ -8,10 +8,15 @@ interface QuickAddState {
   defaultType: QuickAddDefaultType;
   editingTransaction: Transaction | null;
   defaultDate?: string;
+  defaultAccountId?: string;
 }
 
 interface QuickAddContextValue extends QuickAddState {
-  openCreate: (options?: { defaultType?: QuickAddDefaultType; defaultDate?: string }) => void;
+  openCreate: (options?: {
+    defaultType?: QuickAddDefaultType;
+    defaultDate?: string;
+    defaultAccountId?: string;
+  }) => void;
   openEdit: (tx: Transaction) => void;
   close: () => void;
 }
@@ -26,12 +31,17 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
   });
 
   const openCreate = useCallback(
-    (options?: { defaultType?: QuickAddDefaultType; defaultDate?: string }) => {
+    (options?: {
+      defaultType?: QuickAddDefaultType;
+      defaultDate?: string;
+      defaultAccountId?: string;
+    }) => {
       setState({
         isOpen: true,
         defaultType: options?.defaultType ?? 'expense',
         editingTransaction: null,
         defaultDate: options?.defaultDate,
+        defaultAccountId: options?.defaultAccountId,
       });
     },
     [],

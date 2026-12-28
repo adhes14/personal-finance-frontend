@@ -42,7 +42,8 @@ const TYPE_OPTIONS: Array<{ value: QuickAddDefaultType; label: string; activeCla
 export function QuickAddTransactionModal() {
   const { user } = useAuth();
   const baseCurrency = user?.base_currency ?? 'USD';
-  const { isOpen, defaultType, editingTransaction, defaultDate, close } = useQuickAdd();
+  const { isOpen, defaultType, editingTransaction, defaultDate, defaultAccountId, close } =
+    useQuickAdd();
 
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const amountInputRef = useRef<HTMLInputElement | null>(null);
@@ -154,7 +155,10 @@ export function QuickAddTransactionModal() {
     const storedAccId =
       typeof window !== 'undefined' ? window.localStorage.getItem(LAST_ACCOUNT_STORAGE_KEY) : null;
     const defaultFrom =
-      activeAccounts.find((a) => a.id === storedAccId)?.id ?? activeAccounts[0]?.id ?? '';
+      activeAccounts.find((a) => a.id === defaultAccountId)?.id ??
+      activeAccounts.find((a) => a.id === storedAccId)?.id ??
+      activeAccounts[0]?.id ??
+      '';
     const defaultTo = activeAccounts.find((a) => a.id !== defaultFrom)?.id ?? '';
 
     setType(defaultType);
@@ -166,7 +170,7 @@ export function QuickAddTransactionModal() {
     setManualFrozenRate('');
     setTransactionDate(defaultDate ?? getTodayDateInputValue());
     setNote('');
-  }, [isOpen, editingTransaction, defaultType, defaultDate, activeAccounts.length]);
+  }, [isOpen, editingTransaction, defaultType, defaultDate, defaultAccountId, activeAccounts.length]);
 
   const fromAccount = useMemo(
     () => activeAccounts.find((a) => a.id === accountId) ?? null,

@@ -135,3 +135,108 @@ export async function softDeleteLocalRecord(
     notifyLocalMutation();
   }
 }
+
+export interface MultiTableWrite {
+  table: DomainTableName;
+  record: SyncableRecord;
+}
+
+/**
+ * Atomically writes records across multiple domain tables and enqueues all of them
+ * in syncOutbox within a single Dexie read-write transaction (e.g. a reconciliation
+ * checkpoint plus its auto-adjustment or valuation transaction).
+ */
+export async function saveLocalRecordsMultiTable(
+  writes: MultiTableWrite[],
+  database: FinanceDatabase = db,
+): Promise<SyncableRecord[]> {
+  if (writes.length === 0) {
+    return [];
+  }
+
+  const now = new Date().toISOString();
+  const normalized = writes.map(({ table, record }) => ({
+    table,
+    record: {
+      ...record,
+      created_at: record.created_at || now,
+      updated_at: now,
+      deleted_at: record.deleted_at ?? null,
+    },
+  }));
+
+  const uniqueTables = Array.from(new Set(normalized.map((w) => w.table)));
+  const txTables = [...uniqueTables.map((name) => database[name]), database.syncOutbox];
+
+  await database.transaction('rw', txTables, async () => {
+    for (const item of normalized) {
+      const table = database[item.table] as unknown as {
+        put(rec: SyncableRecord): Promise<string>;
+      };
+      await table.put(item.record);
+      await database.syncOutbox.add({
+        table: item.table,
+        recordId: item.record.id,
+        queuedAt: now,
+      });
+    }
+  });
+
+  if (database === db) {
+    notifyLocalMutation();
+  }
+
+  return normalized.map((w) => w.record);
+}
+
+/**
+ * Atomically soft-deletes a reconciliation checkpoint and (optionally) its linked
+ * auto-adjustment or valuation transaction in a single Dexie read-write transaction.
+ */
+export async function softDeleteReconciliationAtomically(
+  checkpointId: string,
+  adjustmentTransactionId: string | null,
+  database: FinanceDatabase = db,
+): Promise<void> {
+  const now = new Date().toISOString();
+  const txTables = adjustmentTransactionId
+    ? [database.reconciliationCheckpoints, database.transactions, database.syncOutbox]
+    : [database.reconciliationCheckpoints, database.syncOutbox];
+
+  await database.transaction('rw', txTables, async () => {
+    const existingCp = await database.reconciliationCheckpoints.get(checkpointId);
+    if (existingCp) {
+      await database.reconciliationCheckpoints.put({
+        ...existingCp,
+        updated_at: now,
+        deleted_at: now,
+      });
+      await database.syncOutbox.add({
+        table: 'reconciliationCheckpoints',
+        recordId: checkpointId,
+        queuedAt: now,
+      });
+    }
+
+    if (adjustmentTransactionId) {
+      const existingTx = await database.transactions.get(adjustmentTransactionId);
+      if (existingTx && existingTx.deleted_at === null) {
+        await database.transactions.put({
+          ...existingTx,
+          updated_at: now,
+          deleted_at: now,
+        });
+        await database.syncOutbox.add({
+          table: 'transactions',
+          recordId: adjustmentTransactionId,
+          queuedAt: now,
+        });
+      }
+    }
+  });
+
+  if (database === db) {
+    notifyLocalMutation();
+  }
+}
+
