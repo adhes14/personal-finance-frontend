@@ -1,11 +1,26 @@
 import type { ReactNode } from 'react';
 import { NavLink } from 'react-router-dom';
-import { Coins, FolderTree, LayoutDashboard, LogOut, TrendingUp, Wallet } from 'lucide-react';
+import {
+  ArrowLeftRight,
+  CalendarRange,
+  Coins,
+  FolderTree,
+  LayoutDashboard,
+  LogOut,
+  Repeat,
+  TrendingUp,
+  Wallet,
+} from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
+import { QuickAddFab } from './QuickAddFab';
+import { QuickAddTransactionModal } from './QuickAddTransactionModal';
 import { SyncStatusBadge } from './SyncStatusBadge';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Overview', icon: LayoutDashboard, end: true },
+  { to: '/planning', label: 'Planning', icon: CalendarRange, end: false },
+  { to: '/transactions', label: 'Transactions', icon: ArrowLeftRight, end: false },
+  { to: '/recurring', label: 'Recurring', icon: Repeat, end: false },
   { to: '/accounts', label: 'Accounts', icon: Wallet, end: false },
   { to: '/categories', label: 'Categories', icon: FolderTree, end: false },
   { to: '/currencies', label: 'Currencies', icon: Coins, end: false },
@@ -24,7 +39,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
             </div>
             <div>
               <h1 className="text-sm font-semibold tracking-tight text-slate-100">Personal Finance</h1>
-              <p className="hidden text-[11px] text-slate-400 sm:block">Offline-first PWA · Phase 2</p>
+              <p className="hidden text-[11px] text-slate-400 sm:block">Offline-first PWA · Phase 3</p>
             </div>
           </div>
 
@@ -70,7 +85,10 @@ export function AppLayout({ children }: { children: ReactNode }) {
         </nav>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 py-6">{children}</main>
+      <main className="mx-auto max-w-6xl px-4 py-6 pb-24">{children}</main>
+
+      <QuickAddFab />
+      <QuickAddTransactionModal />
     </div>
   );
 }

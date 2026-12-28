@@ -1,0 +1,415 @@
+import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { useLiveQuery } from 'dexie-react-hooks';
+import {
+  ArrowDownLeft,
+  ArrowLeftRight,
+  ArrowUpRight,
+  ChevronLeft,
+  ChevronRight,
+  Pencil,
+  Plus,
+  Repeat,
+  Search,
+  Trash2,
+} from 'lucide-react';
+import { useAuth } from '../auth/AuthContext';
+import { AppLayout } from '../components/AppLayout';
+import { useQuickAdd } from '../components/QuickAddContext';
+import { db } from '../db/database';
+import { softDeleteLocalRecord } from '../db/mutations';
+import { MONTH_LABELS_FULL } from '../domain/annualPlan';
+import { formatAmount, formatRatePreview } from '../domain/decimal';
+import {
+  formatCategoryPath,
+  getCurrentYearMonth,
+  getTransactionBaseAmount,
+  getTransactionYearMonth,
+} from '../domain/transactions';
+import type { Transaction, TransactionType } from '../types/domain';
+
+type TypeFilter = 'all' | TransactionType;
+
+export function TransactionsPage() {
+  const { user } = useAuth();
+  const baseCurrency = user?.base_currency ?? 'USD';
+  const { openCreate, openEdit } = useQuickAdd();
+
+  const initialYM = getCurrentYearMonth();
+  const [selectedYM, setSelectedYM] = useState(initialYM);
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
+  const [accountFilter, setAccountFilter] = useState('all');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const accounts = useLiveQuery(
+    () => db.accounts.filter((a) => a.deleted_at === null).toArray(),
+    [],
+    [],
+  );
+  const categories = useLiveQuery(
+    () => db.categories.filter((c) => c.deleted_at === null).toArray(),
+    [],
+    [],
+  );
+  const transactions = useLiveQuery(
+    () => db.transactions.filter((t) => t.deleted_at === null).toArray(),
+    [],
+    [],
+  );
+
+  const accountById = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
+
+  const monthTransactions = useMemo(() => {
+    return transactions
+      .filter((tx) => {
+        const ym = getTransactionYearMonth(tx);
+        return ym.year === selectedYM.year && ym.month === selectedYM.month;
+      })
+      .sort((a, b) => b.transaction_date.localeCompare(a.transaction_date));
+  }, [transactions, selectedYM]);
+
+  const monthlySummary = useMemo(() => {
+    let income = 0;
+    let expenses = 0;
+    let goalTransfers = 0;
+
+    for (const tx of monthTransactions) {
+      const baseVal = getTransactionBaseAmount(tx);
+      if (tx.type === 'income') income += baseVal;
+      else if (tx.type === 'expense') expenses += baseVal;
+      else if (tx.type === 'transfer' && tx.category_id !== null) goalTransfers += baseVal;
+    }
+
+    return {
+      income,
+      expenses,
+      net: income - expenses,
+      goalTransfers,
+    };
+  }, [monthTransactions]);
+
+  const filteredTransactions = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return monthTransactions.filter((tx) => {
+      if (typeFilter !== 'all' && tx.type !== typeFilter) return false;
+      if (
+        accountFilter !== 'all' &&
+        tx.account_id !== accountFilter &&
+        tx.to_account_id !== accountFilter
+      ) {
+        return false;
+      }
+      if (q) {
+        const catPath = formatCategoryPath(tx.category_id, categories).toLowerCase();
+        const fromName = accountById.get(tx.account_id)?.name.toLowerCase() ?? '';
+        const toName = tx.to_account_id
+          ? (accountById.get(tx.to_account_id)?.name.toLowerCase() ?? '')
+          : '';
+        const note = tx.note.toLowerCase();
+        if (!note.includes(q) && !catPath.includes(q) && !fromName.includes(q) && !toName.includes(q)) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [monthTransactions, typeFilter, accountFilter, searchQuery, categories, accountById]);
+
+  function shiftMonth(delta: number) {
+    setSelectedYM((prev) => {
+      const d = new Date(Date.UTC(prev.year, prev.month - 1 + delta, 1));
+      return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1 };
+    });
+  }
+
+  async function handleDelete(tx: Transaction) {
+    await softDeleteLocalRecord('transactions', tx.id);
+  }
+
+  const defaultNewDate = `${String(selectedYM.year).padStart(4, '0')}-${String(selectedYM.month).padStart(2, '0')}-01`;
+
+  return (
+    <AppLayout>
+      <div className="space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h2 className="text-lg font-semibold text-slate-100">Transactions</h2>
+            <p className="mt-0.5 text-xs text-slate-400">
+              Track monthly income, expenses, neutral transfers, and goal-linked allocations with frozen historical rates.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center rounded-xl border border-slate-800 bg-slate-900/80 p-1">
+              <button
+                type="button"
+                onClick={() => shiftMonth(-1)}
+                aria-label="Previous month"
+                className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <span className="min-w-[130px] px-2 text-center text-xs font-semibold text-slate-100">
+                {MONTH_LABELS_FULL[selectedYM.month - 1]} {selectedYM.year}
+              </span>
+              <button
+                type="button"
+                onClick={() => shiftMonth(1)}
+                aria-label="Next month"
+                className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+
+            <Link
+              to="/recurring"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-emerald-500/40 hover:text-emerald-300"
+            >
+              <Repeat className="h-3.5 w-3.5" />
+              Recurring Batch
+            </Link>
+
+            <button
+              type="button"
+              onClick={() =>
+                openCreate({
+                  defaultType: 'expense',
+                  defaultDate:
+                    selectedYM.year === initialYM.year && selectedYM.month === initialYM.month
+                      ? undefined
+                      : defaultNewDate,
+                })
+              }
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Add Transaction
+            </button>
+          </div>
+        </div>
+
+        {/* Monthly Summary Cards */}
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
+            <p className="text-xs text-slate-400">Month Income</p>
+            <p className="mt-1 font-mono text-lg font-semibold text-emerald-300">
+              {formatAmount(monthlySummary.income, 2, baseCurrency)}
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
+            <p className="text-xs text-slate-400">Month Expenses</p>
+            <p className="mt-1 font-mono text-lg font-semibold text-rose-300">
+              {formatAmount(monthlySummary.expenses, 2, baseCurrency)}
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
+            <p className="text-xs text-slate-400">Net Cashflow</p>
+            <p
+              className={`mt-1 font-mono text-lg font-semibold ${
+                monthlySummary.net >= 0 ? 'text-emerald-300' : 'text-rose-300'
+              }`}
+            >
+              {formatAmount(monthlySummary.net, 2, baseCurrency)}
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
+            <p className="text-xs text-slate-400">Goal Transfers</p>
+            <p className="mt-1 font-mono text-lg font-semibold text-sky-300">
+              {formatAmount(monthlySummary.goalTransfers, 2, baseCurrency)}
+            </p>
+          </div>
+        </div>
+
+        {/* Filters */}
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/50 p-3">
+          <div className="relative flex-1 min-w-[180px]">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search note, category, or account..."
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 py-1.5 pr-3 pl-8 text-xs text-slate-100 outline-none focus:border-emerald-500"
+            />
+          </div>
+
+          <select
+            aria-label="Filter by transaction type"
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value as TypeFilter)}
+            className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-emerald-500"
+          >
+            <option value="all">All types</option>
+            <option value="expense">Expense</option>
+            <option value="income">Income</option>
+            <option value="transfer">Transfer</option>
+            <option value="adjustment">Adjustment</option>
+            <option value="valuation">Valuation</option>
+          </select>
+
+          <select
+            aria-label="Filter by account"
+            value={accountFilter}
+            onChange={(e) => setAccountFilter(e.target.value)}
+            className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-emerald-500"
+          >
+            <option value="all">All accounts</option>
+            {accounts.map((acc) => (
+              <option key={acc.id} value={acc.id}>
+                {acc.name}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Ledger */}
+        <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/40">
+          {filteredTransactions.length === 0 ? (
+            <div className="px-6 py-12 text-center">
+              <p className="text-sm font-medium text-slate-300">
+                No transactions for {MONTH_LABELS_FULL[selectedYM.month - 1]} {selectedYM.year}
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                Tap the floating + button or confirm recurring templates to log activity.
+              </p>
+            </div>
+          ) : (
+            <ul className="divide-y divide-slate-800/70">
+              {filteredTransactions.map((tx) => {
+                const fromAcc = accountById.get(tx.account_id);
+                const toAcc = tx.to_account_id ? accountById.get(tx.to_account_id) : undefined;
+                const isTransfer = tx.type === 'transfer';
+                const isIncome = tx.type === 'income';
+                const showBaseEquivalent =
+                  fromAcc &&
+                  fromAcc.currency_unit.trim().toUpperCase() !== baseCurrency.trim().toUpperCase();
+                const baseAmount = getTransactionBaseAmount(tx);
+                const dateLabel = tx.transaction_date.slice(0, 10);
+
+                return (
+                  <li
+                    key={tx.id}
+                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition hover:bg-slate-900/80"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div
+                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                          isIncome
+                            ? 'bg-emerald-500/15 text-emerald-400'
+                            : isTransfer
+                              ? 'bg-sky-500/15 text-sky-400'
+                              : 'bg-rose-500/15 text-rose-400'
+                        }`}
+                      >
+                        {isIncome ? (
+                          <ArrowDownLeft className="h-4 w-4" />
+                        ) : isTransfer ? (
+                          <ArrowLeftRight className="h-4 w-4" />
+                        ) : (
+                          <ArrowUpRight className="h-4 w-4" />
+                        )}
+                      </div>
+
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="truncate text-sm font-medium text-slate-100">
+                            {isTransfer
+                              ? tx.category_id
+                                ? formatCategoryPath(tx.category_id, categories)
+                                : 'Neutral Transfer'
+                              : formatCategoryPath(tx.category_id, categories)}
+                          </span>
+                          {tx.recurring_template_id && (
+                            <span
+                              title="Generated from recurring template"
+                              className="inline-flex items-center gap-1 rounded-full border border-violet-500/30 bg-violet-500/10 px-1.5 py-0.5 text-[10px] font-medium text-violet-300"
+                            >
+                              <Repeat className="h-2.5 w-2.5" />
+                              Recurring
+                            </span>
+                          )}
+                          {isTransfer && tx.implicit_rate && fromAcc && toAcc && (
+                            <span className="rounded-full border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
+                              1 {toAcc.currency_unit.toUpperCase()} ={' '}
+                              {formatRatePreview(Number(tx.implicit_rate))}{' '}
+                              {fromAcc.currency_unit.toUpperCase()}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-400">
+                          <span className="font-mono text-[11px] text-slate-500">{dateLabel}</span>
+                          <span>
+                            {fromAcc?.name ?? 'Deleted account'}
+                            {isTransfer && toAcc ? ` → ${toAcc.name}` : ''}
+                          </span>
+                          {tx.note && <span className="text-slate-500">· {tx.note}</span>}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-3">
+                      <div className="text-right">
+                        <p
+                          className={`font-mono text-sm font-semibold ${
+                            isIncome
+                              ? 'text-emerald-300'
+                              : isTransfer
+                                ? 'text-sky-300'
+                                : 'text-rose-300'
+                          }`}
+                        >
+                          {isIncome ? '+' : isTransfer ? '' : '-'}
+                          {formatAmount(
+                            tx.amount,
+                            fromAcc?.precision ?? 2,
+                            fromAcc?.currency_unit,
+                          )}
+                        </p>
+                        {isTransfer &&
+                          tx.to_amount !== null &&
+                          toAcc &&
+                          fromAcc &&
+                          toAcc.currency_unit.toUpperCase() !==
+                            fromAcc.currency_unit.toUpperCase() && (
+                            <p className="font-mono text-[11px] text-emerald-300">
+                              +{formatAmount(tx.to_amount, toAcc.precision, toAcc.currency_unit)}
+                            </p>
+                          )}
+                        {showBaseEquivalent && (
+                          <p className="font-mono text-[11px] text-slate-500">
+                            ≈ {formatAmount(baseAmount, 2, baseCurrency)} (frozen)
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1">
+                        {(tx.type === 'income' || tx.type === 'expense' || tx.type === 'transfer') && (
+                          <button
+                            type="button"
+                            onClick={() => openEdit(tx)}
+                            aria-label="Edit transaction"
+                            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void handleDelete(tx)}
+                          aria-label="Delete transaction"
+                          className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-500/15 hover:text-rose-300"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      </div>
+    </AppLayout>
+  );
+}
