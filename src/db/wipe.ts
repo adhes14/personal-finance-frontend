@@ -1,0 +1,17 @@
+import { db, type FinanceDatabase } from './database';
+
+export const USER_SESSION_KEY = 'pf_user_session';
+
+/**
+ * Immediately wipes all IndexedDB stores and cached user session data.
+ * Called on logout to protect user privacy on shared devices.
+ */
+export async function wipeLocalDatabase(database: FinanceDatabase = db): Promise<void> {
+  await database.transaction('rw', database.tables, async () => {
+    await Promise.all(database.tables.map((table) => table.clear()));
+  });
+
+  if (typeof window !== 'undefined' && window.localStorage) {
+    window.localStorage.removeItem(USER_SESSION_KEY);
+  }
+}
