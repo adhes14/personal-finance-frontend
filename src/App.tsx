@@ -8,6 +8,7 @@ import { CurrenciesPage } from './pages/CurrenciesPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { LoginPage } from './pages/LoginPage';
 import { PlanningPage } from './pages/PlanningPage';
+import { ReconcilePage } from './pages/ReconcilePage';
 import { RecurringPage } from './pages/RecurringPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
@@ -55,6 +56,14 @@ export function App() {
                 element={
                   <ProtectedRoute>
                     <RecurringPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/reconcile"
+                element={
+                  <ProtectedRoute>
+                    <ReconcilePage />
                   </ProtectedRoute>
                 }
               />

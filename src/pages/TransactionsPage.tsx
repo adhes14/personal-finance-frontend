@@ -10,8 +10,10 @@ import {
   Pencil,
   Plus,
   Repeat,
+  Scale,
   Search,
   Trash2,
+  TrendingUp,
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { AppLayout } from '../components/AppLayout';
@@ -280,6 +282,9 @@ export function TransactionsPage() {
                 const toAcc = tx.to_account_id ? accountById.get(tx.to_account_id) : undefined;
                 const isTransfer = tx.type === 'transfer';
                 const isIncome = tx.type === 'income';
+                const isAdjustment = tx.type === 'adjustment';
+                const isValuation = tx.type === 'valuation';
+                const numericAmount = Number(tx.amount);
                 const showBaseEquivalent =
                   fromAcc &&
                   fromAcc.currency_unit.trim().toUpperCase() !== baseCurrency.trim().toUpperCase();
@@ -298,13 +303,21 @@ export function TransactionsPage() {
                             ? 'bg-emerald-500/15 text-emerald-400'
                             : isTransfer
                               ? 'bg-sky-500/15 text-sky-400'
-                              : 'bg-rose-500/15 text-rose-400'
+                              : isAdjustment
+                                ? 'bg-amber-500/15 text-amber-400'
+                                : isValuation
+                                  ? 'bg-indigo-500/15 text-indigo-400'
+                                  : 'bg-rose-500/15 text-rose-400'
                         }`}
                       >
                         {isIncome ? (
                           <ArrowDownLeft className="h-4 w-4" />
                         ) : isTransfer ? (
                           <ArrowLeftRight className="h-4 w-4" />
+                        ) : isAdjustment ? (
+                          <Scale className="h-4 w-4" />
+                        ) : isValuation ? (
+                          <TrendingUp className="h-4 w-4" />
                         ) : (
                           <ArrowUpRight className="h-4 w-4" />
                         )}
@@ -313,12 +326,27 @@ export function TransactionsPage() {
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="truncate text-sm font-medium text-slate-100">
-                            {isTransfer
-                              ? tx.category_id
-                                ? formatCategoryPath(tx.category_id, categories)
-                                : 'Neutral Transfer'
-                              : formatCategoryPath(tx.category_id, categories)}
+                            {isAdjustment
+                              ? 'Reconciliation Adjustment'
+                              : isValuation
+                                ? 'Valuation / Gain-Loss'
+                                : isTransfer
+                                  ? tx.category_id
+                                    ? formatCategoryPath(tx.category_id, categories)
+                                    : 'Neutral Transfer'
+                                  : formatCategoryPath(tx.category_id, categories)}
                           </span>
+                          {(isAdjustment || isValuation) && (
+                            <span
+                              className={`inline-flex items-center rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${
+                                isValuation
+                                  ? 'border-indigo-500/30 bg-indigo-500/10 text-indigo-300'
+                                  : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                              }`}
+                            >
+                              {isValuation ? 'Valuation' : 'Adjustment'}
+                            </span>
+                          )}
                           {tx.recurring_template_id && (
                             <span
                               title="Generated from recurring template"
@@ -355,10 +383,26 @@ export function TransactionsPage() {
                               ? 'text-emerald-300'
                               : isTransfer
                                 ? 'text-sky-300'
-                                : 'text-rose-300'
+                                : isAdjustment
+                                  ? numericAmount >= 0
+                                    ? 'text-emerald-300'
+                                    : 'text-amber-300'
+                                  : isValuation
+                                    ? numericAmount >= 0
+                                      ? 'text-emerald-300'
+                                      : 'text-indigo-300'
+                                    : 'text-rose-300'
                           }`}
                         >
-                          {isIncome ? '+' : isTransfer ? '' : '-'}
+                          {isIncome
+                            ? '+'
+                            : isTransfer
+                              ? ''
+                              : isAdjustment || isValuation
+                                ? numericAmount > 0
+                                  ? '+'
+                                  : ''
+                                : '-'}
                           {formatAmount(
                             tx.amount,
                             fromAcc?.precision ?? 2,

@@ -1,8 +1,13 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { FinanceDatabase } from './database';
-import { saveLocalRecord, softDeleteLocalRecord } from './mutations';
+import {
+  saveLocalRecord,
+  saveLocalRecordsMultiTable,
+  softDeleteLocalRecord,
+  softDeleteReconciliationAtomically,
+} from './mutations';
 import { wipeLocalDatabase } from './wipe';
-import type { Account } from '../types/domain';
+import type { Account, ReconciliationCheckpoint, Transaction } from '../types/domain';
 
 describe('local mutations and wipe', () => {
   let testDb: FinanceDatabase;
@@ -90,4 +95,65 @@ describe('local mutations and wipe', () => {
     expect(await testDb.syncMeta.count()).toBe(0);
     expect(window.localStorage.getItem('pf_user_session')).toBeNull();
   });
+
+  it('saves and soft-deletes reconciliation checkpoint and adjustment transaction atomically', async () => {
+    const userId = crypto.randomUUID();
+    const accountId = crypto.randomUUID();
+    const txId = crypto.randomUUID();
+    const cpId = crypto.randomUUID();
+    const now = new Date().toISOString();
+
+    const tx: Transaction = {
+      id: txId,
+      user_id: userId,
+      type: 'adjustment',
+      account_id: accountId,
+      to_account_id: null,
+      category_id: null,
+      amount: '-15.00',
+      to_amount: null,
+      frozen_exchange_rate: '1.00000000',
+      implicit_rate: null,
+      transaction_date: now,
+      note: 'Auto-adjustment',
+      recurring_template_id: null,
+      created_at: now,
+      updated_at: now,
+      deleted_at: null,
+    };
+
+    const checkpoint: ReconciliationCheckpoint = {
+      id: cpId,
+      user_id: userId,
+      account_id: accountId,
+      reconciled_at: now,
+      system_balance: '100.00',
+      actual_balance: '85.00',
+      difference: '-15.00',
+      adjustment_transaction_id: txId,
+      note: 'Bank fee',
+      created_at: now,
+      updated_at: now,
+      deleted_at: null,
+    };
+
+    await saveLocalRecordsMultiTable(
+      [
+        { table: 'transactions', record: tx },
+        { table: 'reconciliationCheckpoints', record: checkpoint },
+      ],
+      testDb,
+    );
+
+    expect(await testDb.transactions.get(txId)).toBeDefined();
+    expect(await testDb.reconciliationCheckpoints.get(cpId)).toBeDefined();
+    expect(await testDb.syncOutbox.count()).toBe(2);
+
+    await softDeleteReconciliationAtomically(cpId, txId, testDb);
+
+    expect((await testDb.transactions.get(txId))?.deleted_at).not.toBeNull();
+    expect((await testDb.reconciliationCheckpoints.get(cpId))?.deleted_at).not.toBeNull();
+    expect(await testDb.syncOutbox.count()).toBe(4);
+  });
 });
+
