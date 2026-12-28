@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { apiClient } from '../api/client';
+import { apiClient, getErrorMessage } from '../api/client';
 
 export function ForgotPasswordPage() {
   const [email, setEmail] = useState('');
@@ -17,7 +17,7 @@ export function ForgotPasswordPage() {
       const msg = await apiClient.requestPasswordReset(email.trim());
       setMessage(msg);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Request failed');
+      setError(getErrorMessage(err, 'Request failed'));
     } finally {
       setSubmitting(false);
     }

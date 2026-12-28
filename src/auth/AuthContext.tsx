@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { apiClient } from '../api/client';
+import { apiClient, onSessionExpired } from '../api/client';
 import { USER_SESSION_KEY, wipeLocalDatabase } from '../db/wipe';
 import { useSync } from '../sync/SyncContext';
 import type { UserProfile } from '../types/domain';
@@ -7,6 +7,8 @@ import type { UserProfile } from '../types/domain';
 interface AuthContextValue {
   user: UserProfile | null;
   loading: boolean;
+  sessionExpired: boolean;
+  sessionExpiredMessage: string | null;
   login: (email: string, password: string) => Promise<void>;
   register: (email: string, password: string, baseCurrency: string) => Promise<void>;
   updateBaseCurrency: (baseCurrency: string) => Promise<void>;
@@ -33,6 +35,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const { setSyncActive, cancelPendingTimer, syncNow, refreshMeta } = useSync();
   const [user, setUser] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const [sessionExpiredMessage, setSessionExpiredMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    return onSessionExpired((message) => {
+      cancelPendingTimer();
+      setSyncActive(false);
+      setSessionExpired(true);
+      setSessionExpiredMessage(message);
+    });
+  }, [cancelPendingTimer, setSyncActive]);
 
   useEffect(() => {
     let cancelled = false;
@@ -51,27 +64,43 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      const refreshed = await apiClient.refresh();
+      const result = await apiClient.refresh();
       if (cancelled) return;
 
-      if (refreshed) {
-        writeCachedUser(refreshed.user);
-        setUser(refreshed.user);
+      if (result.status === 'ok') {
+        writeCachedUser(result.data.user);
+        setUser(result.data.user);
+        setSessionExpired(false);
+        setSessionExpiredMessage(null);
         setSyncActive(true);
         setLoading(false);
         void syncNow();
         return;
       }
 
-      // If backend is temporarily unreachable while a cached session exists, allow offline continuation.
-      if (cached) {
+      if (result.status === 'network' && cached) {
+        // Backend temporarily unreachable while a cached session exists: allow offline continuation.
         setUser(cached);
         setSyncActive(true);
         await refreshMeta();
-      } else {
-        setUser(null);
-        setSyncActive(false);
+        setLoading(false);
+        return;
       }
+
+      if (result.status === 'unauthorized' && cached) {
+        // Keep local IndexedDB data intact so pending offline edits are never lost,
+        // but pause automatic sync until the user signs in again.
+        setUser(cached);
+        setSessionExpired(true);
+        setSessionExpiredMessage('Session expired. Please sign in again.');
+        setSyncActive(false);
+        await refreshMeta();
+        setLoading(false);
+        return;
+      }
+
+      setUser(null);
+      setSyncActive(false);
       setLoading(false);
     }
 
@@ -87,6 +116,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const res = await apiClient.login(email, password);
       writeCachedUser(res.user);
       setUser(res.user);
+      setSessionExpired(false);
+      setSessionExpiredMessage(null);
       setSyncActive(true);
       void syncNow();
     },
@@ -98,6 +129,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const res = await apiClient.register(email, password, baseCurrency);
       writeCachedUser(res.user);
       setUser(res.user);
+      setSessionExpired(false);
+      setSessionExpiredMessage(null);
       setSyncActive(true);
       void syncNow();
     },
@@ -113,6 +146,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(async () => {
     cancelPendingTimer();
     setSyncActive(false);
+    setSessionExpired(false);
+    setSessionExpiredMessage(null);
 
     if (navigator.onLine) {
       try {
@@ -129,8 +164,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [cancelPendingTimer, refreshMeta, setSyncActive]);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ user, loading, login, register, updateBaseCurrency, logout }),
-    [user, loading, login, register, updateBaseCurrency, logout],
+    () => ({
+      user,
+      loading,
+      sessionExpired,
+      sessionExpiredMessage,
+      login,
+      register,
+      updateBaseCurrency,
+      logout,
+    }),
+    [user, loading, sessionExpired, sessionExpiredMessage, login, register, updateBaseCurrency, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

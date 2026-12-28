@@ -11,6 +11,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import { getErrorMessage } from '../api/errors';
 import { useAuth } from '../auth/AuthContext';
 import { AppLayout } from '../components/AppLayout';
 import { db } from '../db/database';
@@ -116,7 +117,7 @@ export function CurrenciesPage() {
     } catch (err) {
       setBaseFeedback({
         kind: 'error',
-        text: err instanceof Error ? err.message : 'Failed to update base currency.',
+        text: getErrorMessage(err, 'Failed to update base currency.'),
       });
     } finally {
       setBaseSaving(false);

@@ -18,7 +18,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   const engineRef = useRef<SyncEngine | null>(null);
   if (!engineRef.current) {
     engineRef.current = new SyncEngine(db, (req) => apiClient.sync(req), {
-      debounceMs: 10_000,
+      debounceMs: 30_000,
     });
   }
   const engine = engineRef.current;
@@ -33,21 +33,9 @@ export function SyncProvider({ children }: { children: ReactNode }) {
 
     const handleOnline = () => engine.handleOnlineStatusChange(true);
     const handleOffline = () => engine.handleOnlineStatusChange(false);
-    const handleFocus = () => {
-      if (navigator.onLine) {
-        void engine.syncNow();
-      }
-    };
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible' && navigator.onLine) {
-        void engine.syncNow();
-      }
-    };
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
-    window.addEventListener('focus', handleFocus);
-    document.addEventListener('visibilitychange', handleVisibility);
 
     void engine.refreshMeta();
 
@@ -56,8 +44,6 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       unsubscribeMutations();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
-      window.removeEventListener('focus', handleFocus);
-      document.removeEventListener('visibilitychange', handleVisibility);
       engine.cancelPendingTimer();
     };
   }, [engine]);

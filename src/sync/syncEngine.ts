@@ -1,3 +1,4 @@
+import { getErrorMessage } from '../api/errors';
 import type { FinanceDatabase } from '../db/database';
 import type { SyncableRecord } from '../types/domain';
 import {
@@ -10,7 +11,7 @@ import {
 } from '../types/sync';
 
 const LAST_SYNCED_KEY = 'last_synced_at';
-const DEFAULT_DEBOUNCE_MS = 10_000;
+const DEFAULT_DEBOUNCE_MS = 30_000;
 
 const TABLE_TO_PAYLOAD_KEY: Record<DomainTableName, keyof SyncPayload> = {
   accounts: 'accounts',
@@ -277,7 +278,7 @@ export class SyncEngine {
     } catch (err) {
       const remaining = await this.database.syncOutbox.count();
       const online = this.checkOnline();
-      const message = err instanceof Error ? err.message : 'Sync failed';
+      const message = getErrorMessage(err, 'Synchronization failed.');
       this.emit({
         status: online ? 'error' : 'offline',
         pendingCount: remaining,

@@ -1,6 +1,7 @@
 import { db, type FinanceDatabase } from './database';
 
 export const USER_SESSION_KEY = 'pf_user_session';
+export const REFRESH_TOKEN_KEY = 'pf_refresh_token';
 
 /**
  * Immediately wipes all IndexedDB stores and cached user session data.
@@ -13,5 +14,6 @@ export async function wipeLocalDatabase(database: FinanceDatabase = db): Promise
 
   if (typeof window !== 'undefined' && window.localStorage) {
     window.localStorage.removeItem(USER_SESSION_KEY);
+    window.localStorage.removeItem(REFRESH_TOKEN_KEY);
   }
 }
