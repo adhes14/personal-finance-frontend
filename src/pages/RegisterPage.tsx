@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { TrendingUp } from 'lucide-react';
+import { getErrorMessage } from '../api/errors';
 import { useAuth } from '../auth/AuthContext';
 
 const CURRENCIES = ['USD', 'BOB', 'EUR', 'ARS', 'CLP', 'COP', 'MXN', 'PEN', 'BRL'];
@@ -27,7 +28,7 @@ export function RegisterPage() {
       await register(email.trim(), password, baseCurrency);
       navigate('/', { replace: true });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Registration failed');
+      setError(getErrorMessage(err, 'Registration failed'));
     } finally {
       setSubmitting(false);
     }

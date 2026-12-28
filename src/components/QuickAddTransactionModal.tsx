@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { AlertTriangle, ArrowLeftRight, Info, X } from 'lucide-react';
+import { getErrorMessage } from '../api/errors';
 import { useAuth } from '../auth/AuthContext';
 import { db } from '../db/database';
 import { saveLocalRecord } from '../db/mutations';
@@ -279,7 +280,7 @@ export function QuickAddTransactionModal() {
       }
       close();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save transaction.');
+      setError(getErrorMessage(err, 'Failed to save transaction.'));
     } finally {
       setSaving(false);
     }

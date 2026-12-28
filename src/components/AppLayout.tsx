@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
-import { NavLink } from 'react-router-dom';
+import { NavLink, useNavigate } from 'react-router-dom';
 import {
+  AlertTriangle,
   ArrowLeftRight,
   CalendarRange,
   Coins,
@@ -27,7 +28,8 @@ const NAV_ITEMS = [
 ];
 
 export function AppLayout({ children }: { children: ReactNode }) {
-  const { user, logout } = useAuth();
+  const { user, logout, sessionExpired, sessionExpiredMessage } = useAuth();
+  const navigate = useNavigate();
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
@@ -85,7 +87,27 @@ export function AppLayout({ children }: { children: ReactNode }) {
         </nav>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 py-6 pb-24">{children}</main>
+      <main className="mx-auto max-w-6xl px-4 py-6 pb-24">
+        {sessionExpired && (
+          <div
+            role="alert"
+            className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200"
+          >
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+              <span>{sessionExpiredMessage ?? 'Session expired. Please sign in again.'}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate('/login')}
+              className="rounded-lg border border-amber-400/40 bg-amber-500/20 px-3 py-1 font-medium text-amber-100 transition hover:bg-amber-500/30"
+            >
+              Sign in
+            </button>
+          </div>
+        )}
+        {children}
+      </main>
 
       <QuickAddFab />
       <QuickAddTransactionModal />

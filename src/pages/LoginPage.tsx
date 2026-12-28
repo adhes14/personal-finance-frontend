@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { TrendingUp } from 'lucide-react';
+import { getErrorMessage } from '../api/errors';
 import { useAuth } from '../auth/AuthContext';
 
 export function LoginPage() {
@@ -24,7 +25,7 @@ export function LoginPage() {
       await login(email.trim(), password);
       navigate('/', { replace: true });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Sign in failed');
+      setError(getErrorMessage(err, 'Sign in failed'));
     } finally {
       setSubmitting(false);
     }

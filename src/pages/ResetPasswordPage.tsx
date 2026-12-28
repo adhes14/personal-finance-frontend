@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { apiClient } from '../api/client';
+import { apiClient, getErrorMessage } from '../api/client';
 
 export function ResetPasswordPage() {
   const [params] = useSearchParams();
@@ -22,7 +22,7 @@ export function ResetPasswordPage() {
       setMessage(msg);
       setNewPassword('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not reset password');
+      setError(getErrorMessage(err, 'Could not reset password'));
     } finally {
       setSubmitting(false);
     }

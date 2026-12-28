@@ -90,5 +90,6 @@ export interface ReconciliationCheckpoint extends SyncableRecord {
 
 export interface AuthResponse {
   access_token: string;
+  refresh_token?: string;
   user: UserProfile;
 }

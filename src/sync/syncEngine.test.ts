@@ -110,4 +110,47 @@ describe('SyncEngine', () => {
     expect(engine.getState().status).toBe('offline');
     expect(engine.getState().pendingCount).toBe(1);
   });
+
+  it('waits 30 seconds of inactivity before firing a debounced sync', async () => {
+    await saveLocalRecord('accounts', makeAccount(), testDb);
+    const transport = vi.fn(async (): Promise<SyncResponse> => ({
+      server_time: '2026-01-10T12:10:00.000Z',
+      pull: EMPTY_SYNC_PAYLOAD(),
+      stats: { pushed_accepted: 1, pushed_ignored: 0, pulled_total: 0 },
+    }));
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const engine = new SyncEngine(testDb, transport, { isOnline: () => true });
+      engine.setActive(true);
+      engine.scheduleDebouncedSync();
+
+      vi.advanceTimersByTime(15_000);
+      expect(transport).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(14_999);
+      expect(transport).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(1);
+      await vi.waitFor(() => {
+        expect(transport).toHaveBeenCalledTimes(1);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stores only a clean single-line error message when sync fails', async () => {
+    const transport = vi.fn(async () => {
+      throw new Error('Synchronization failed\ninternal stack trace line');
+    });
+
+    const engine = new SyncEngine(testDb, transport, { isOnline: () => true });
+    engine.setActive(true);
+
+    const ok = await engine.syncNow();
+    expect(ok).toBe(false);
+    expect(engine.getState().status).toBe('error');
+    expect(engine.getState().lastError).toBe('Synchronization failed');
+  });
 });
