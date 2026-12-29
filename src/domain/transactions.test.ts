@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 import type { Account, Category, ExchangeRate, Transaction } from '../types/domain';
 import {
   calculateImplicitRate,
+  compareTransactionsByRecency,
   computeAccountBalances,
   getTransactionBaseAmount,
+  getTransactionWeekRange,
+  groupTransactions,
   validateAndBuildTransaction,
 } from './transactions';
 
@@ -227,4 +230,265 @@ describe('transactions domain logic', () => {
     // USDC: 50 + 100 = 150
     expect(balances.get(cryptoUsdc.id)).toBeCloseTo(150, 6);
   });
+
+  it('preserves high-precision transaction_date when editing without changing the calendar date', () => {
+    const existing: Transaction = {
+      id: 'tx-prec',
+      user_id: 'u1',
+      type: 'expense',
+      account_id: bankBob.id,
+      to_account_id: null,
+      category_id: catFood.id,
+      amount: '50.00',
+      to_amount: null,
+      frozen_exchange_rate: '1.00000000',
+      implicit_rate: null,
+      transaction_date: '2026-12-29T15:04:05.678Z',
+      note: 'Lunch',
+      recurring_template_id: null,
+      created_at: '2026-12-29T15:04:05.678Z',
+      updated_at: '2026-12-29T15:04:05.678Z',
+      deleted_at: null,
+    };
+
+    const editedSameDay = validateAndBuildTransaction(
+      {
+        userId: 'u1',
+        type: 'expense',
+        accountId: bankBob.id,
+        categoryId: catFood.id,
+        amount: '55',
+        transactionDate: '2026-12-29',
+        note: 'Lunch updated',
+        existing,
+      },
+      context,
+    );
+    expect(editedSameDay.error).toBeUndefined();
+    expect(editedSameDay.record?.transaction_date).toBe('2026-12-29T15:04:05.678Z');
+
+    const editedNewDay = validateAndBuildTransaction(
+      {
+        userId: 'u1',
+        type: 'expense',
+        accountId: bankBob.id,
+        categoryId: catFood.id,
+        amount: '55',
+        transactionDate: '2026-12-30',
+        note: 'Moved date',
+        existing,
+      },
+      context,
+    );
+    expect(editedNewDay.error).toBeUndefined();
+    expect(editedNewDay.record?.transaction_date).toBe('2026-12-30T12:00:00.000Z');
+  });
 });
+
+describe('transaction recency sorting and grouping', () => {
+  const bankBob = makeAccount('acc-bank', 'Bank BOB', 'bank', 'BOB', 2, '5000.00');
+  const cashBob = makeAccount('acc-cash', 'Cash BOB', 'cash', 'BOB', 2, '200.00');
+  const cryptoUsdc = makeAccount('acc-usdc', 'USDC Wallet', 'investment', 'USDC', 6, '50.000000');
+
+  const catFood = makeCategory('cat-food', 'Food', 'expense');
+  const catGroceries: Category = { ...makeCategory('cat-groceries', 'Groceries', 'expense'), parent_id: 'cat-food' };
+  const catSalary = makeCategory('cat-salary', 'Salary', 'income');
+
+  function makeTx(overrides: Partial<Transaction> & { id: string }): Transaction {
+    return {
+      user_id: 'u1',
+      type: 'expense',
+      account_id: bankBob.id,
+      to_account_id: null,
+      category_id: catFood.id,
+      amount: '100.00',
+      to_amount: null,
+      frozen_exchange_rate: '1.00000000',
+      implicit_rate: null,
+      transaction_date: '2026-12-29T12:00:00.000Z',
+      note: '',
+      recurring_template_id: null,
+      debt_profile_id: null,
+      debt_payment_group_id: null,
+      debt_component: null,
+      created_at: '2026-12-29T14:00:00.000Z',
+      updated_at: '2026-12-29T14:00:00.000Z',
+      deleted_at: null,
+      ...overrides,
+    };
+  }
+
+  it('orders newest calendar day first and breaks same-day ties down to seconds via created_at', () => {
+    const olderDayBackfilledLate = makeTx({
+      id: 'old-day',
+      transaction_date: '2026-12-28T12:00:00.000Z',
+      created_at: '2026-12-29T18:00:00.000Z',
+    });
+    const txFirst = makeTx({
+      id: 'tx-14-00-01',
+      transaction_date: '2026-12-29T12:00:00.000Z',
+      created_at: '2026-12-29T14:00:01.000Z',
+    });
+    const reconciliationAdj = makeTx({
+      id: 'tx-adj-14-00-03',
+      type: 'adjustment',
+      category_id: null,
+      transaction_date: '2026-12-29T14:00:03.000Z',
+      created_at: '2026-12-29T14:00:03.000Z',
+    });
+    const txNewest = makeTx({
+      id: 'tx-14-00-05',
+      transaction_date: '2026-12-29T12:00:00.000Z',
+      created_at: '2026-12-29T14:00:05.000Z',
+    });
+
+    const sorted = [olderDayBackfilledLate, txFirst, reconciliationAdj, txNewest].sort(
+      compareTransactionsByRecency,
+    );
+    expect(sorted.map((t) => t.id)).toEqual([
+      'tx-14-00-05',
+      'tx-adj-14-00-03',
+      'tx-14-00-01',
+      'old-day',
+    ]);
+  });
+
+  it('orders debt payment components consistently when sharing the exact same timestamp', () => {
+    const ts = '2026-12-29T14:00:00.000Z';
+    const insurance = makeTx({
+      id: 'd-ins',
+      debt_payment_group_id: 'grp-1',
+      debt_component: 'insurance',
+      created_at: ts,
+      updated_at: ts,
+    });
+    const interest = makeTx({
+      id: 'd-int',
+      debt_payment_group_id: 'grp-1',
+      debt_component: 'interest',
+      created_at: ts,
+      updated_at: ts,
+    });
+    const principal = makeTx({
+      id: 'd-prin',
+      debt_payment_group_id: 'grp-1',
+      debt_component: 'principal',
+      created_at: ts,
+      updated_at: ts,
+    });
+
+    const sorted = [insurance, interest, principal].sort(compareTransactionsByRecency);
+    expect(sorted.map((t) => t.id)).toEqual(['d-prin', 'd-int', 'd-ins']);
+  });
+
+  it('computes Monday-Sunday ISO week ranges clipped to the calendar month', () => {
+    // Dec 29, 2026 is a Tuesday; Monday is Dec 28, Sunday is Jan 3, 2027
+    expect(getTransactionWeekRange('2026-12-29', false)).toEqual({
+      key: '2026-12-28',
+      start: '2026-12-28',
+      end: '2027-01-03',
+    });
+    expect(getTransactionWeekRange('2026-12-29', true)).toEqual({
+      key: '2026-12-28',
+      start: '2026-12-28',
+      end: '2026-12-31',
+    });
+    // Dec 27, 2026 is a Sunday; belongs to week starting Mon Dec 21
+    expect(getTransactionWeekRange('2026-12-27', true)).toEqual({
+      key: '2026-12-21',
+      start: '2026-12-21',
+      end: '2026-12-27',
+    });
+  });
+
+  it('groups transactions by day, week, category, account, and none with frozen-rate subtotals', () => {
+    const txs: Transaction[] = [
+      makeTx({
+        id: 't1',
+        type: 'expense',
+        account_id: cryptoUsdc.id,
+        category_id: catGroceries.id,
+        amount: '10.000000',
+        frozen_exchange_rate: '9.50000000', // 95 BOB
+        transaction_date: '2026-12-29T12:00:00.000Z',
+        created_at: '2026-12-29T14:00:05.000Z',
+      }),
+      makeTx({
+        id: 't2',
+        type: 'expense',
+        account_id: cashBob.id,
+        category_id: catFood.id,
+        amount: '30.00',
+        transaction_date: '2026-12-29T12:00:00.000Z',
+        created_at: '2026-12-29T14:00:01.000Z',
+      }),
+      makeTx({
+        id: 't3',
+        type: 'income',
+        account_id: bankBob.id,
+        category_id: catSalary.id,
+        amount: '500.00',
+        transaction_date: '2026-12-28T12:00:00.000Z',
+        created_at: '2026-12-28T10:00:00.000Z',
+      }),
+      makeTx({
+        id: 't4',
+        type: 'transfer',
+        account_id: bankBob.id,
+        to_account_id: cashBob.id,
+        category_id: null,
+        amount: '200.00',
+        to_amount: '200.00',
+        transaction_date: '2026-12-22T12:00:00.000Z',
+        created_at: '2026-12-22T10:00:00.000Z',
+      }),
+      makeTx({
+        id: 't5',
+        type: 'adjustment',
+        account_id: cashBob.id,
+        category_id: null,
+        amount: '5.00',
+        transaction_date: '2026-12-22T11:00:00.000Z',
+        created_at: '2026-12-22T11:00:00.000Z',
+      }),
+    ];
+
+    const ctx = {
+      accounts: [bankBob, cashBob, cryptoUsdc],
+      categories: [catFood, catGroceries, catSalary],
+      todayDate: '2026-12-29',
+    };
+
+    const byDay = groupTransactions(txs, 'day', ctx);
+    expect(byDay.map((g) => g.key)).toEqual(['2026-12-29', '2026-12-28', '2026-12-22']);
+    expect(byDay[0].label).toContain('Today');
+    expect(byDay[0].items.map((t) => t.id)).toEqual(['t1', 't2']);
+    expect(byDay[0].expenses).toBeCloseTo(125, 2);
+    expect(byDay[1].label).toContain('Yesterday');
+    expect(byDay[2].items.map((t) => t.id)).toEqual(['t5', 't4']);
+
+    const byWeek = groupTransactions(txs, 'week', ctx);
+    expect(byWeek.map((g) => g.key)).toEqual(['2026-12-28', '2026-12-21']);
+    expect(byWeek[0].items.map((t) => t.id)).toEqual(['t1', 't2', 't3']);
+
+    const byCategory = groupTransactions(txs, 'category', ctx);
+    // Salary (500), Neutral Transfers (200), Food (95 + 30 = 125), Reconciliation Adjustments (5)
+    expect(byCategory.map((g) => g.label)).toEqual([
+      'Salary',
+      'Neutral Transfers',
+      'Food',
+      'Reconciliation Adjustments',
+    ]);
+    expect(byCategory[2].expenses).toBeCloseTo(125, 2);
+    expect(byCategory[2].items.map((t) => t.id)).toEqual(['t1', 't2']);
+
+    const byAccount = groupTransactions(txs, 'account', ctx);
+    expect(byAccount[0].items.length).toBe(2);
+    expect(byAccount.map((g) => g.label)).toEqual(['Bank BOB', 'Cash BOB', 'USDC Wallet']);
+
+    const flat = groupTransactions(txs, 'none', ctx);
+    expect(flat).toHaveLength(1);
+    expect(flat[0].items.map((t) => t.id)).toEqual(['t1', 't2', 't3', 't5', 't4']);
+  });
+});
+

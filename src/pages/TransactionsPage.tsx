@@ -6,8 +6,10 @@ import {
   ArrowLeftRight,
   ArrowUpRight,
   CalendarCheck2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Layers,
   Pencil,
   Plus,
   Repeat,
@@ -27,14 +29,32 @@ import { MONTH_LABELS_FULL } from '../domain/annualPlan';
 import { formatAmount, formatRatePreview } from '../domain/decimal';
 import { indexMonthlyClosesForYear } from '../domain/monthlyClose';
 import {
+  compareTransactionsByRecency,
   formatCategoryPath,
+  formatTransactionLoggedTooltip,
+  formatTransactionTime,
   getCurrentYearMonth,
   getTransactionBaseAmount,
   getTransactionYearMonth,
+  groupTransactions,
+  type TransactionGroupBy,
 } from '../domain/transactions';
 import type { Transaction, TransactionType } from '../types/domain';
 
 type TypeFilter = 'all' | TransactionType;
+
+const GROUP_BY_STORAGE_KEY = 'pf_transactions_group_by';
+const VALID_GROUP_BY = new Set<TransactionGroupBy>(['day', 'week', 'category', 'account', 'none']);
+
+function readStoredGroupBy(): TransactionGroupBy {
+  try {
+    const raw = window.localStorage.getItem(GROUP_BY_STORAGE_KEY) as TransactionGroupBy | null;
+    if (raw && VALID_GROUP_BY.has(raw)) return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return 'day';
+}
 
 export function TransactionsPage() {
   const { user } = useAuth();
@@ -46,6 +66,12 @@ export function TransactionsPage() {
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
   const [accountFilter, setAccountFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [groupBy, setGroupBy] = useState<TransactionGroupBy>(() => readStoredGroupBy());
+  // Tracks explicit per-group open/closed overrides for the current month + grouping mode
+  const [groupOverrides, setGroupOverrides] = useState<{
+    scope: string;
+    openByKey: Record<string, boolean>;
+  }>({ scope: '', openByKey: {} });
   const [closeModalOpen, setCloseModalOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -84,7 +110,7 @@ export function TransactionsPage() {
         const ym = getTransactionYearMonth(tx);
         return ym.year === selectedYM.year && ym.month === selectedYM.month;
       })
-      .sort((a, b) => b.transaction_date.localeCompare(a.transaction_date));
+      .sort(compareTransactionsByRecency);
   }, [transactions, selectedYM]);
 
   const monthlySummary = useMemo(() => {
@@ -132,6 +158,61 @@ export function TransactionsPage() {
       return true;
     });
   }, [monthTransactions, typeFilter, accountFilter, searchQuery, categories, accountById]);
+
+  const transactionGroups = useMemo(
+    () => groupTransactions(filteredTransactions, groupBy, { accounts, categories }),
+    [filteredTransactions, groupBy, accounts, categories],
+  );
+
+  const viewScope = `${selectedYM.year}-${selectedYM.month}:${groupBy}`;
+  const activeOverrides = groupOverrides.scope === viewScope ? groupOverrides.openByKey : {};
+  const hasSearchQuery = searchQuery.trim().length > 0;
+  const shouldAutoCollapseOlder =
+    !hasSearchQuery && filteredTransactions.length > 15 && transactionGroups.length > 3;
+
+  function isGroupOpen(groupKey: string, index: number): boolean {
+    if (hasSearchQuery) return true;
+    if (Object.hasOwn(activeOverrides, groupKey)) {
+      return activeOverrides[groupKey];
+    }
+    if (shouldAutoCollapseOlder) {
+      return index < 3;
+    }
+    return true;
+  }
+
+  const allGroupsOpen =
+    transactionGroups.length > 0 &&
+    transactionGroups.every((group, index) => isGroupOpen(group.key, index));
+
+  function handleGroupToggle(groupKey: string, open: boolean) {
+    setGroupOverrides((prev) => {
+      const base = prev.scope === viewScope ? prev.openByKey : {};
+      if (base[groupKey] === open) return prev;
+      return {
+        scope: viewScope,
+        openByKey: { ...base, [groupKey]: open },
+      };
+    });
+  }
+
+  function handleToggleAllGroups() {
+    const nextOpen = !allGroupsOpen;
+    const openByKey: Record<string, boolean> = {};
+    for (const group of transactionGroups) {
+      openByKey[group.key] = nextOpen;
+    }
+    setGroupOverrides({ scope: viewScope, openByKey });
+  }
+
+  function handleGroupByChange(next: TransactionGroupBy) {
+    setGroupBy(next);
+    try {
+      window.localStorage.setItem(GROUP_BY_STORAGE_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
+  }
 
   function shiftMonth(delta: number) {
     setSelectedYM((prev) => {
@@ -314,6 +395,22 @@ export function TransactionsPage() {
               </option>
             ))}
           </select>
+
+          <div className="relative inline-flex items-center">
+            <Layers className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-slate-500" />
+            <select
+              aria-label="Group transactions by"
+              value={groupBy}
+              onChange={(e) => handleGroupByChange(e.target.value as TransactionGroupBy)}
+              className="rounded-lg border border-slate-700 bg-slate-950 py-1.5 pr-2.5 pl-8 text-xs text-slate-200 outline-none focus:border-emerald-500"
+            >
+              <option value="day">Group: Day</option>
+              <option value="week">Group: Week</option>
+              <option value="category">Group: Category</option>
+              <option value="account">Group: Account</option>
+              <option value="none">No grouping</option>
+            </select>
+          </div>
         </div>
 
         {/* Ledger */}
@@ -327,188 +424,298 @@ export function TransactionsPage() {
                 Tap the floating + button or confirm recurring templates to log activity.
               </p>
             </div>
-          ) : (
-            <ul className="divide-y divide-slate-800/70">
-              {filteredTransactions.map((tx) => {
-                const fromAcc = accountById.get(tx.account_id);
-                const toAcc = tx.to_account_id ? accountById.get(tx.to_account_id) : undefined;
-                const isTransfer = tx.type === 'transfer';
-                const isIncome = tx.type === 'income';
-                const isAdjustment = tx.type === 'adjustment';
-                const isValuation = tx.type === 'valuation';
-                const numericAmount = Number(tx.amount);
-                const showBaseEquivalent =
-                  fromAcc &&
-                  fromAcc.currency_unit.trim().toUpperCase() !== baseCurrency.trim().toUpperCase();
-                const baseAmount = getTransactionBaseAmount(tx);
-                const dateLabel = tx.transaction_date.slice(0, 10);
+          ) : (() => {
+            const renderTransactionRow = (tx: Transaction) => {
+              const fromAcc = accountById.get(tx.account_id);
+              const toAcc = tx.to_account_id ? accountById.get(tx.to_account_id) : undefined;
+              const isTransfer = tx.type === 'transfer';
+              const isIncome = tx.type === 'income';
+              const isAdjustment = tx.type === 'adjustment';
+              const isValuation = tx.type === 'valuation';
+              const numericAmount = Number(tx.amount);
+              const showBaseEquivalent =
+                fromAcc &&
+                fromAcc.currency_unit.trim().toUpperCase() !== baseCurrency.trim().toUpperCase();
+              const baseAmount = getTransactionBaseAmount(tx);
+              const dateLabel = tx.transaction_date.slice(0, 10);
+              const timeLabel = formatTransactionTime(tx);
+              const loggedTooltip = formatTransactionLoggedTooltip(tx);
+              const timestampText =
+                groupBy === 'day'
+                  ? (timeLabel ?? dateLabel)
+                  : timeLabel
+                    ? `${dateLabel} ${timeLabel}`
+                    : dateLabel;
 
-                return (
-                  <li
-                    key={tx.id}
-                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition hover:bg-slate-900/80"
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <div
-                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
-                          isIncome
-                            ? 'bg-emerald-500/15 text-emerald-400'
-                            : isTransfer
-                              ? 'bg-sky-500/15 text-sky-400'
-                              : isAdjustment
-                                ? 'bg-amber-500/15 text-amber-400'
-                                : isValuation
-                                  ? 'bg-indigo-500/15 text-indigo-400'
-                                  : 'bg-rose-500/15 text-rose-400'
-                        }`}
-                      >
-                        {isIncome ? (
-                          <ArrowDownLeft className="h-4 w-4" />
-                        ) : isTransfer ? (
-                          <ArrowLeftRight className="h-4 w-4" />
-                        ) : isAdjustment ? (
-                          <Scale className="h-4 w-4" />
-                        ) : isValuation ? (
-                          <TrendingUp className="h-4 w-4" />
-                        ) : (
-                          <ArrowUpRight className="h-4 w-4" />
-                        )}
-                      </div>
-
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="truncate text-sm font-medium text-slate-100">
-                            {isAdjustment
-                              ? 'Reconciliation Adjustment'
+              return (
+                <li
+                  key={tx.id}
+                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition hover:bg-slate-900/80"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                        isIncome
+                          ? 'bg-emerald-500/15 text-emerald-400'
+                          : isTransfer
+                            ? 'bg-sky-500/15 text-sky-400'
+                            : isAdjustment
+                              ? 'bg-amber-500/15 text-amber-400'
                               : isValuation
-                                ? 'Valuation / Gain-Loss'
-                                : isTransfer
-                                  ? tx.category_id
-                                    ? formatCategoryPath(tx.category_id, categories)
-                                    : 'Neutral Transfer'
-                                  : formatCategoryPath(tx.category_id, categories)}
-                          </span>
-                          {(isAdjustment || isValuation) && (
-                            <span
-                              className={`inline-flex items-center rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${
-                                isValuation
-                                  ? 'border-indigo-500/30 bg-indigo-500/10 text-indigo-300'
-                                  : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
-                              }`}
-                            >
-                              {isValuation ? 'Valuation' : 'Adjustment'}
-                            </span>
-                          )}
-                          {tx.recurring_template_id && (
-                            <span
-                              title="Generated from recurring template"
-                              className="inline-flex items-center gap-1 rounded-full border border-violet-500/30 bg-violet-500/10 px-1.5 py-0.5 text-[10px] font-medium text-violet-300"
-                            >
-                              <Repeat className="h-2.5 w-2.5" />
-                              Recurring
-                            </span>
-                          )}
-                          {isTransfer && tx.implicit_rate && fromAcc && toAcc && (
-                            <span className="rounded-full border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
-                              1 {toAcc.currency_unit.toUpperCase()} ={' '}
-                              {formatRatePreview(Number(tx.implicit_rate))}{' '}
-                              {fromAcc.currency_unit.toUpperCase()}
-                            </span>
-                          )}
-                        </div>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-400">
-                          <span className="font-mono text-[11px] text-slate-500">{dateLabel}</span>
-                          <span>
-                            {fromAcc?.name ?? 'Deleted account'}
-                            {isTransfer && toAcc ? ` → ${toAcc.name}` : ''}
-                          </span>
-                          {tx.debt_component && (
-                            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium capitalize text-amber-300">
-                              Debt · {tx.debt_component}
-                            </span>
-                          )}
-                          {tx.note && <span className="text-slate-500">· {tx.note}</span>}
-                        </div>
-                      </div>
+                                ? 'bg-indigo-500/15 text-indigo-400'
+                                : 'bg-rose-500/15 text-rose-400'
+                      }`}
+                    >
+                      {isIncome ? (
+                        <ArrowDownLeft className="h-4 w-4" />
+                      ) : isTransfer ? (
+                        <ArrowLeftRight className="h-4 w-4" />
+                      ) : isAdjustment ? (
+                        <Scale className="h-4 w-4" />
+                      ) : isValuation ? (
+                        <TrendingUp className="h-4 w-4" />
+                      ) : (
+                        <ArrowUpRight className="h-4 w-4" />
+                      )}
                     </div>
 
-                    <div className="flex items-center gap-3">
-                      <div className="text-right">
-                        <p
-                          className={`font-mono text-sm font-semibold ${
-                            isIncome
-                              ? 'text-emerald-300'
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate text-sm font-medium text-slate-100">
+                          {isAdjustment
+                            ? 'Reconciliation Adjustment'
+                            : isValuation
+                              ? 'Valuation / Gain-Loss'
                               : isTransfer
-                                ? 'text-sky-300'
-                                : isAdjustment
+                                ? tx.category_id
+                                  ? formatCategoryPath(tx.category_id, categories)
+                                  : 'Neutral Transfer'
+                                : formatCategoryPath(tx.category_id, categories)}
+                        </span>
+                        {(isAdjustment || isValuation) && (
+                          <span
+                            className={`inline-flex items-center rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${
+                              isValuation
+                                ? 'border-indigo-500/30 bg-indigo-500/10 text-indigo-300'
+                                : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                            }`}
+                          >
+                            {isValuation ? 'Valuation' : 'Adjustment'}
+                          </span>
+                        )}
+                        {tx.recurring_template_id && (
+                          <span
+                            title="Generated from recurring template"
+                            className="inline-flex items-center gap-1 rounded-full border border-violet-500/30 bg-violet-500/10 px-1.5 py-0.5 text-[10px] font-medium text-violet-300"
+                          >
+                            <Repeat className="h-2.5 w-2.5" />
+                            Recurring
+                          </span>
+                        )}
+                        {isTransfer && tx.implicit_rate && fromAcc && toAcc && (
+                          <span className="rounded-full border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
+                            1 {toAcc.currency_unit.toUpperCase()} ={' '}
+                            {formatRatePreview(Number(tx.implicit_rate))}{' '}
+                            {fromAcc.currency_unit.toUpperCase()}
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-400">
+                        <span
+                          title={loggedTooltip}
+                          className="font-mono text-[11px] tabular-nums text-slate-500"
+                        >
+                          {timestampText}
+                        </span>
+                        <span>
+                          {fromAcc?.name ?? 'Deleted account'}
+                          {isTransfer && toAcc ? ` → ${toAcc.name}` : ''}
+                        </span>
+                        {tx.debt_component && (
+                          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium capitalize text-amber-300">
+                            Debt · {tx.debt_component}
+                          </span>
+                        )}
+                        {tx.note && <span className="text-slate-500">· {tx.note}</span>}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    <div className="text-right">
+                      <p
+                        className={`font-mono text-sm font-semibold ${
+                          isIncome
+                            ? 'text-emerald-300'
+                            : isTransfer
+                              ? 'text-sky-300'
+                              : isAdjustment
+                                ? numericAmount >= 0
+                                  ? 'text-emerald-300'
+                                  : 'text-amber-300'
+                                : isValuation
                                   ? numericAmount >= 0
                                     ? 'text-emerald-300'
-                                    : 'text-amber-300'
-                                  : isValuation
-                                    ? numericAmount >= 0
-                                      ? 'text-emerald-300'
-                                      : 'text-indigo-300'
-                                    : 'text-rose-300'
-                          }`}
-                        >
-                          {isIncome
-                            ? '+'
-                            : isTransfer
-                              ? ''
-                              : isAdjustment || isValuation
-                                ? numericAmount > 0
-                                  ? '+'
-                                  : ''
-                                : '-'}
-                          {formatAmount(
-                            tx.amount,
-                            fromAcc?.precision ?? 2,
-                            fromAcc?.currency_unit,
-                          )}
-                        </p>
-                        {isTransfer &&
-                          tx.to_amount !== null &&
-                          toAcc &&
-                          fromAcc &&
-                          toAcc.currency_unit.toUpperCase() !==
-                            fromAcc.currency_unit.toUpperCase() && (
-                            <p className="font-mono text-[11px] text-emerald-300">
-                              +{formatAmount(tx.to_amount, toAcc.precision, toAcc.currency_unit)}
-                            </p>
-                          )}
-                        {showBaseEquivalent && (
-                          <p className="font-mono text-[11px] text-slate-500">
-                            ≈ {formatAmount(baseAmount, 2, baseCurrency)} (frozen)
+                                    : 'text-indigo-300'
+                                  : 'text-rose-300'
+                        }`}
+                      >
+                        {isIncome
+                          ? '+'
+                          : isTransfer
+                            ? ''
+                            : isAdjustment || isValuation
+                              ? numericAmount > 0
+                                ? '+'
+                                : ''
+                              : '-'}
+                        {formatAmount(
+                          tx.amount,
+                          fromAcc?.precision ?? 2,
+                          fromAcc?.currency_unit,
+                        )}
+                      </p>
+                      {isTransfer &&
+                        tx.to_amount !== null &&
+                        toAcc &&
+                        fromAcc &&
+                        toAcc.currency_unit.toUpperCase() !==
+                          fromAcc.currency_unit.toUpperCase() && (
+                          <p className="font-mono text-[11px] text-emerald-300">
+                            +{formatAmount(tx.to_amount, toAcc.precision, toAcc.currency_unit)}
                           </p>
                         )}
-                      </div>
+                      {showBaseEquivalent && (
+                        <p className="font-mono text-[11px] text-slate-500">
+                          ≈ {formatAmount(baseAmount, 2, baseCurrency)} (frozen)
+                        </p>
+                      )}
+                    </div>
 
-                      <div className="flex items-center gap-1">
-                        {(tx.type === 'income' || tx.type === 'expense' || tx.type === 'transfer') && (
-                          <button
-                            type="button"
-                            onClick={() => openEdit(tx)}
-                            aria-label="Edit transaction"
-                            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </button>
-                        )}
+                    <div className="flex items-center gap-1">
+                      {(tx.type === 'income' || tx.type === 'expense' || tx.type === 'transfer') && (
                         <button
                           type="button"
-                          onClick={() => void handleDelete(tx)}
-                          aria-label="Delete transaction"
-                          className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-500/15 hover:text-rose-300"
+                          onClick={() => openEdit(tx)}
+                          aria-label="Edit transaction"
+                          className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <Pencil className="h-3.5 w-3.5" />
                         </button>
-                      </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void handleDelete(tx)}
+                        aria-label="Delete transaction"
+                        className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-500/15 hover:text-rose-300"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+                  </div>
+                </li>
+              );
+            };
+
+            if (groupBy === 'none') {
+              return (
+                <>
+                  <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-950/40 px-4 py-2 text-[11px] text-slate-400">
+                    <span>
+                      {filteredTransactions.length}{' '}
+                      {filteredTransactions.length === 1 ? 'transaction' : 'transactions'} · Most recent first
+                    </span>
+                  </div>
+                  <ul className="divide-y divide-slate-800/70">
+                    {filteredTransactions.map(renderTransactionRow)}
+                  </ul>
+                </>
+              );
+            }
+
+            return (
+              <section aria-label="Grouped transactions">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-slate-950/40 px-4 py-2 text-[11px] text-slate-400">
+                  <span>
+                    {filteredTransactions.length}{' '}
+                    {filteredTransactions.length === 1 ? 'transaction' : 'transactions'} in{' '}
+                    {transactionGroups.length}{' '}
+                    {transactionGroups.length === 1 ? 'group' : 'groups'} · Most recent first
+                  </span>
+                  {transactionGroups.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={handleToggleAllGroups}
+                      aria-expanded={allGroupsOpen}
+                      className="rounded-md px-2 py-1 text-[11px] font-medium text-slate-300 transition hover:bg-slate-800 hover:text-slate-100"
+                    >
+                      {allGroupsOpen ? 'Collapse all' : 'Expand all'}
+                    </button>
+                  )}
+                </div>
+
+                <div className="divide-y divide-slate-800">
+                  {transactionGroups.map((group, index) => {
+                    const open = isGroupOpen(group.key, index);
+                    const hasIncome = group.income > 0;
+                    const hasExpenses = group.expenses > 0;
+                    const hasOnlyTransfers = !hasIncome && !hasExpenses && group.transfers > 0;
+
+                    return (
+                      <details
+                        key={group.key}
+                        open={open}
+                        onToggle={(e) => handleGroupToggle(group.key, e.currentTarget.open)}
+                        className="tx-group"
+                      >
+                        <summary className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 bg-slate-950/60 px-4 py-2.5 transition hover:bg-slate-900/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-emerald-500">
+                          <span className="flex min-w-0 items-center gap-2">
+                            <ChevronDown
+                              aria-hidden="true"
+                              className="tx-group-chevron h-3.5 w-3.5 shrink-0 text-slate-400"
+                            />
+                            <span className="truncate text-xs font-semibold text-slate-200">
+                              {group.label}
+                            </span>
+                            {group.sublabel && (
+                              <span className="hidden font-mono text-[11px] text-slate-500 sm:inline">
+                                {group.sublabel}
+                              </span>
+                            )}
+                            <span className="rounded-full bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-slate-400">
+                              {group.items.length}
+                            </span>
+                          </span>
+
+                          <span className="flex flex-wrap items-center gap-2 font-mono text-[11px] font-medium tabular-nums">
+                            {hasIncome && (
+                              <span className="text-emerald-300">
+                                +{formatAmount(group.income, 2, baseCurrency)}
+                              </span>
+                            )}
+                            {hasExpenses && (
+                              <span className="text-rose-300">
+                                -{formatAmount(group.expenses, 2, baseCurrency)}
+                              </span>
+                            )}
+                            {hasOnlyTransfers && (
+                              <span className="text-sky-300">
+                                {formatAmount(group.transfers, 2, baseCurrency)} transfer
+                              </span>
+                            )}
+                          </span>
+                        </summary>
+
+                        <ul className="divide-y divide-slate-800/70 border-t border-slate-800/70">
+                          {group.items.map(renderTransactionRow)}
+                        </ul>
+                      </details>
+                    );
+                  })}
+                </div>
+              </section>
+            );
+          })()}
         </div>
       </div>
       <MonthlyCloseModal
