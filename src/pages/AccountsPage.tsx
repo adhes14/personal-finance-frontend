@@ -659,6 +659,7 @@ export function AccountsPage() {
                   <input
                     id="acct-precision"
                     type="number"
+                    inputMode="numeric"
                     min={0}
                     max={8}
                     value={form.precision}

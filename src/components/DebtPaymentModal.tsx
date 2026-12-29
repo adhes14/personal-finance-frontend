@@ -271,7 +271,7 @@ export function DebtPaymentModal({
         if (dialogRef.current) dialogRef.current.returnValue = '';
         onClose();
       }}
-      className="m-auto w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-900 p-0 text-slate-100 shadow-2xl backdrop:bg-slate-950/75"
+      className="m-auto w-[calc(100%-1.5rem)] max-w-lg rounded-2xl border border-slate-700 bg-slate-900 p-0 text-slate-100 shadow-2xl backdrop:bg-slate-950/75"
     >
       {progress && (
         <div>

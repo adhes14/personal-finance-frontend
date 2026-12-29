@@ -454,7 +454,7 @@ export function DebtFormModal({
         if (dialogRef.current) dialogRef.current.returnValue = '';
         onClose();
       }}
-      className="m-auto w-full max-w-3xl rounded-2xl border border-slate-700 bg-slate-900 p-0 text-slate-100 shadow-2xl backdrop:bg-slate-950/75"
+      className="m-auto w-[calc(100%-1.5rem)] max-w-3xl rounded-2xl border border-slate-700 bg-slate-900 p-0 text-slate-100 shadow-2xl backdrop:bg-slate-950/75"
     >
       <div className="flex max-h-[88vh] flex-col">
         <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
@@ -639,6 +639,7 @@ export function DebtFormModal({
               <input
                 id="debt-term"
                 type="number"
+                inputMode="numeric"
                 min={1}
                 max={600}
                 required
