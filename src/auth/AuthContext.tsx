@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { apiClient, onSessionExpired } from '../api/client';
 import { USER_SESSION_KEY, wipeLocalDatabase } from '../db/wipe';
+import { t } from '../i18n';
 import { useSync } from '../sync/SyncContext';
 import type { UserProfile } from '../types/domain';
 
@@ -92,7 +93,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // but pause automatic sync until the user signs in again.
         setUser(cached);
         setSessionExpired(true);
-        setSessionExpiredMessage('Session expired. Please sign in again.');
+        setSessionExpiredMessage(t('auth.sessionExpired'));
         setSyncActive(false);
         await refreshMeta();
         setLoading(false);

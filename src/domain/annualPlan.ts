@@ -1,3 +1,4 @@
+import { t, type SupportedLocale, type TranslationKey } from '../i18n';
 import type { AnnualPlan, Category, CategoryType } from '../types/domain';
 import { normalizeDecimalString } from './decimal';
 
@@ -32,6 +33,24 @@ export const MONTH_LABELS_FULL = [
   'November',
   'December',
 ] as const;
+
+export function getMonthLabelsShort(localeOverride?: SupportedLocale): string[] {
+  return MONTHS.map((m) => t(`months.short.${m}` as TranslationKey, undefined, localeOverride));
+}
+
+export function getMonthLabelsFull(localeOverride?: SupportedLocale): string[] {
+  return MONTHS.map((m) => t(`months.full.${m}` as TranslationKey, undefined, localeOverride));
+}
+
+export function getMonthLabelFull(month: number, localeOverride?: SupportedLocale): string {
+  const safe = Math.max(1, Math.min(12, Math.trunc(month)));
+  return t(`months.full.${safe}` as TranslationKey, undefined, localeOverride);
+}
+
+export function getMonthLabelShort(month: number, localeOverride?: SupportedLocale): string {
+  const safe = Math.max(1, Math.min(12, Math.trunc(month)));
+  return t(`months.short.${safe}` as TranslationKey, undefined, localeOverride);
+}
 
 /** Maps categoryId -> month (1..12) -> AnnualPlan */
 export type AnnualPlanIndex = Map<string, Map<number, AnnualPlan>>;

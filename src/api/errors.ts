@@ -1,3 +1,5 @@
+import { t } from '../i18n';
+
 export class ApiError extends Error {
   status: number;
   constructor(message: string, status: number) {
@@ -11,27 +13,29 @@ export class ApiError extends Error {
  * Extracts a single clean, user-facing message from any thrown error,
  * stripping multi-line traces or low-level fetch noise.
  */
-export function getErrorMessage(err: unknown, fallback = 'Something went wrong. Please try again.'): string {
+export function getErrorMessage(err: unknown, fallback?: string): string {
+  const defaultFallback = fallback ?? t('error.generic');
+
   if (err instanceof ApiError) {
     const clean = sanitizeSingleLine(err.message);
-    return clean || fallback;
+    return clean || defaultFallback;
   }
 
   if (err instanceof TypeError) {
-    return 'Unable to reach the server. Please check your connection.';
+    return t('error.network');
   }
 
   if (err instanceof Error) {
     const clean = sanitizeSingleLine(err.message);
-    return clean || fallback;
+    return clean || defaultFallback;
   }
 
   if (typeof err === 'string') {
     const clean = sanitizeSingleLine(err);
-    return clean || fallback;
+    return clean || defaultFallback;
   }
 
-  return fallback;
+  return defaultFallback;
 }
 
 function sanitizeSingleLine(raw: string): string {
@@ -40,7 +44,7 @@ function sanitizeSingleLine(raw: string): string {
     return '';
   }
   if (/^(failed to fetch|networkerror|load failed)/i.test(firstLine)) {
-    return 'Unable to reach the server. Please check your connection.';
+    return t('error.network');
   }
   return firstLine;
 }

@@ -5,6 +5,7 @@ import { getErrorMessage } from '../api/errors';
 import { useAuth } from '../auth/AuthContext';
 import { db } from '../db/database';
 import { saveLocalRecord } from '../db/mutations';
+import { getAccountTypeLabel, getCategoryTypeLabel } from '../domain/currencies';
 import { formatRatePreview } from '../domain/decimal';
 import {
   buildCategorySelectOptions,
@@ -16,31 +17,38 @@ import {
   toDateInputValue,
   validateAndBuildTransaction,
 } from '../domain/transactions';
+import type { TranslationKey } from '../i18n';
+import { useI18n } from '../i18n/I18nContext';
 import type { CategoryType } from '../types/domain';
 import { useQuickAdd, type QuickAddDefaultType } from './QuickAddContext';
 
 const LAST_ACCOUNT_STORAGE_KEY = 'pf_last_quick_add_account';
 
-const TYPE_OPTIONS: Array<{ value: QuickAddDefaultType; label: string; activeClass: string }> = [
+const TYPE_OPTIONS: Array<{
+  value: QuickAddDefaultType;
+  labelKey: TranslationKey;
+  activeClass: string;
+}> = [
   {
     value: 'expense',
-    label: 'Expense',
+    labelKey: 'txType.expense',
     activeClass: 'bg-rose-500/20 text-rose-300 ring-1 ring-inset ring-rose-500/40',
   },
   {
     value: 'income',
-    label: 'Income',
+    labelKey: 'txType.income',
     activeClass: 'bg-emerald-500/20 text-emerald-300 ring-1 ring-inset ring-emerald-500/40',
   },
   {
     value: 'transfer',
-    label: 'Transfer',
+    labelKey: 'txType.transfer',
     activeClass: 'bg-sky-500/20 text-sky-300 ring-1 ring-inset ring-sky-500/40',
   },
 ];
 
 export function QuickAddTransactionModal() {
   const { user } = useAuth();
+  const { t, locale } = useI18n();
   const baseCurrency = user?.base_currency ?? 'USD';
   const { isOpen, defaultType, editingTransaction, defaultDate, defaultAccountId, close } =
     useQuickAdd();
@@ -270,7 +278,7 @@ export function QuickAddTransactionModal() {
     );
 
     if (buildResult.error || !buildResult.record) {
-      setError(buildResult.error ?? 'Could not save transaction.');
+      setError(buildResult.error ?? t('quickAdd.saveFailed'));
       return;
     }
 
@@ -284,7 +292,7 @@ export function QuickAddTransactionModal() {
       }
       close();
     } catch (err) {
-      setError(getErrorMessage(err, 'Failed to save transaction.'));
+      setError(getErrorMessage(err, t('quickAdd.saveError')));
     } finally {
       setSaving(false);
     }
@@ -301,16 +309,14 @@ export function QuickAddTransactionModal() {
       <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
         <div>
           <h1 id="quick-add-title" className="text-base font-semibold text-slate-100">
-            {editingTransaction ? 'Edit Transaction' : 'Quick Add Transaction'}
+            {editingTransaction ? t('quickAdd.editTitle') : t('quickAdd.createTitle')}
           </h1>
-          <p className="text-xs text-slate-400">
-            Saved locally right away and queued for delta sync.
-          </p>
+          <p className="text-xs text-slate-400">{t('quickAdd.subtitle')}</p>
         </div>
         <button
           type="button"
           onClick={close}
-          aria-label="Close modal"
+          aria-label={t('common.closeModal')}
           className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
         >
           <X className="h-4 w-4" />
@@ -319,15 +325,13 @@ export function QuickAddTransactionModal() {
 
       {activeAccounts.length === 0 ? (
         <div className="space-y-4 p-5 text-center">
-          <p className="text-sm text-slate-300">
-            Create at least one active account before logging transactions.
-          </p>
+          <p className="text-sm text-slate-300">{t('quickAdd.noAccounts')}</p>
           <button
             type="button"
             onClick={close}
             className="rounded-lg bg-slate-800 px-4 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700"
           >
-            Close
+            {t('common.close')}
           </button>
         </div>
       ) : (
@@ -355,7 +359,7 @@ export function QuickAddTransactionModal() {
                     : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
                 }`}
               >
-                {opt.label}
+                {t(opt.labelKey)}
               </button>
             ))}
           </div>
@@ -364,7 +368,7 @@ export function QuickAddTransactionModal() {
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label htmlFor="qa-amount" className="mb-1 block text-xs font-medium text-slate-300">
-                {type === 'transfer' ? 'Amount Sent' : 'Amount'}
+                {type === 'transfer' ? t('quickAdd.amountSent') : t('common.amount')}
                 {fromAccount && (
                   <span className="ml-1 font-mono text-[11px] text-slate-400">
                     ({fromAccount.currency_unit.toUpperCase()})
@@ -391,7 +395,7 @@ export function QuickAddTransactionModal() {
 
             <div>
               <label htmlFor="qa-account" className="mb-1 block text-xs font-medium text-slate-300">
-                {type === 'transfer' ? 'From Account' : 'Account'}
+                {type === 'transfer' ? t('quickAdd.fromAccount') : t('common.account')}
               </label>
               <select
                 id="qa-account"
@@ -419,12 +423,10 @@ export function QuickAddTransactionModal() {
                   htmlFor="qa-to-account"
                   className="mb-1 block text-xs font-medium text-slate-300"
                 >
-                  To Account
+                  {t('quickAdd.toAccount')}
                 </label>
                 {destinationOptions.length === 0 ? (
-                  <p className="text-xs text-amber-300">
-                    Add a second account to record transfers.
-                  </p>
+                  <p className="text-xs text-amber-300">{t('quickAdd.addSecondAccount')}</p>
                 ) : (
                   <select
                     id="qa-to-account"
@@ -437,7 +439,7 @@ export function QuickAddTransactionModal() {
                   >
                     {destinationOptions.map((acc) => (
                       <option key={acc.id} value={acc.id}>
-                        {acc.name} ({acc.currency_unit.toUpperCase()} · {acc.type})
+                        {acc.name} ({acc.currency_unit.toUpperCase()} · {getAccountTypeLabel(acc.type, locale)})
                       </option>
                     ))}
                   </select>
@@ -451,7 +453,7 @@ export function QuickAddTransactionModal() {
                       htmlFor="qa-to-amount"
                       className="mb-1 block text-xs font-medium text-sky-300"
                     >
-                      Amount Received ({toAccount.currency_unit.toUpperCase()})
+                      {t('common.amountReceived', { unit: toAccount.currency_unit.toUpperCase() })}
                     </label>
                     <input
                       id="qa-to-amount"
@@ -471,7 +473,7 @@ export function QuickAddTransactionModal() {
                   <div className="flex items-center justify-between rounded-lg border border-sky-500/20 bg-sky-500/10 px-2.5 py-1.5 text-[11px] text-sky-200">
                     <span className="inline-flex items-center gap-1.5">
                       <ArrowLeftRight className="h-3.5 w-3.5 text-sky-400" />
-                      Implicit rate (amount_out / amount_in)
+                      {t('quickAdd.implicitRate')}
                     </span>
                     <span className="font-mono font-semibold">
                       {implicitRatePreview
@@ -488,7 +490,13 @@ export function QuickAddTransactionModal() {
                     htmlFor="qa-goal-category"
                     className="mb-1 block text-xs font-medium text-slate-300"
                   >
-                    Goal Category <span className="text-slate-500">(optional · {goalCategoryType})</span>
+                    {t('quickAdd.goalCategory')}{' '}
+                    <span className="text-slate-500">
+                      {t('quickAdd.goalCategoryMeta', {
+                        opt: t('common.optional'),
+                        type: getCategoryTypeLabel(goalCategoryType, locale),
+                      })}
+                    </span>
                   </label>
                   <select
                     id="qa-goal-category"
@@ -496,7 +504,7 @@ export function QuickAddTransactionModal() {
                     onChange={(e) => setCategoryId(e.target.value)}
                     className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
                   >
-                    <option value="">No goal link (balance transfer only)</option>
+                    <option value="">{t('quickAdd.noGoalLink')}</option>
                     {categoryOptions.map((opt) => (
                       <option key={opt.id} value={opt.id}>
                         {opt.label}
@@ -507,7 +515,7 @@ export function QuickAddTransactionModal() {
               ) : (
                 <p className="flex items-center gap-1.5 text-[11px] text-slate-400">
                   <Info className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-                  Neutral transfer — updates balances without counting as an expense.
+                  {t('quickAdd.neutralTransferHint')}
                 </p>
               )}
             </div>
@@ -517,7 +525,7 @@ export function QuickAddTransactionModal() {
           {type !== 'transfer' && (
             <div>
               <label htmlFor="qa-category" className="mb-1 block text-xs font-medium text-slate-300">
-                Category
+                {t('common.category')}
               </label>
               <select
                 id="qa-category"
@@ -526,7 +534,9 @@ export function QuickAddTransactionModal() {
                 onChange={(e) => setCategoryId(e.target.value)}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
               >
-                <option value="">Select {type} category...</option>
+                <option value="">
+                  {t('quickAdd.selectCategoryType', { type: getCategoryTypeLabel(type, locale).toLowerCase() })}
+                </option>
                 {categoryOptions.map((opt) => (
                   <option key={opt.id} value={opt.id}>
                     {opt.label}
@@ -535,7 +545,7 @@ export function QuickAddTransactionModal() {
               </select>
               {categoryOptions.length === 0 && (
                 <p className="mt-1 text-[11px] text-amber-300">
-                  No active {type} categories found. Create one in Categories.
+                  {t('quickAdd.noCategoriesForType', { type: getCategoryTypeLabel(type, locale).toLowerCase() })}
                 </p>
               )}
             </div>
@@ -549,11 +559,14 @@ export function QuickAddTransactionModal() {
                   htmlFor="qa-frozen-rate"
                   className="text-xs font-medium text-slate-300"
                 >
-                  Frozen Rate (1 {fromAccount.currency_unit.toUpperCase()} → {baseCurrency.toUpperCase()})
+                  {t('quickAdd.frozenRateLabel', {
+                    from: fromAccount.currency_unit.toUpperCase(),
+                    to: baseCurrency.toUpperCase(),
+                  })}
                 </label>
                 {frozenRateResolution?.rate && !manualFrozenRate && (
                   <span className="text-[11px] text-emerald-400">
-                    Auto: {formatRatePreview(Number(frozenRateResolution.rate))}
+                    {t('quickAdd.autoRate', { rate: formatRatePreview(Number(frozenRateResolution.rate)) })}
                   </span>
                 )}
               </div>
@@ -565,8 +578,8 @@ export function QuickAddTransactionModal() {
                 onChange={(e) => setManualFrozenRate(e.target.value)}
                 placeholder={
                   frozenRateResolution?.rate
-                    ? `${frozenRateResolution.rate} (auto-frozen)`
-                    : 'Enter rate to freeze...'
+                    ? t('quickAdd.autoFrozenPlaceholder', { rate: frozenRateResolution.rate })
+                    : t('quickAdd.enterRatePlaceholder')
                 }
                 className={`mt-1.5 w-full rounded-lg border bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-emerald-500 ${
                   !frozenRateResolution?.rate && !manualFrozenRate
@@ -576,13 +589,13 @@ export function QuickAddTransactionModal() {
               />
               {!frozenRateResolution?.rate && !manualFrozenRate ? (
                 <p className="mt-1 text-[11px] text-amber-300">
-                  No manual reference rate found for {fromAccount.currency_unit.toUpperCase()} →{' '}
-                  {baseCurrency.toUpperCase()}. Enter one here to freeze on this transaction.
+                  {t('quickAdd.missingFrozenRate', {
+                    from: fromAccount.currency_unit.toUpperCase(),
+                    to: baseCurrency.toUpperCase(),
+                  })}
                 </p>
               ) : (
-                <p className="mt-1 text-[11px] text-slate-500">
-                  Frozen historically so past monthly reports never shift when market rates change.
-                </p>
+                <p className="mt-1 text-[11px] text-slate-500">{t('quickAdd.frozenRateHint')}</p>
               )}
             </div>
           )}
@@ -591,7 +604,7 @@ export function QuickAddTransactionModal() {
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label htmlFor="qa-date" className="mb-1 block text-xs font-medium text-slate-300">
-                Date
+                {t('common.date')}
               </label>
               <input
                 id="qa-date"
@@ -605,14 +618,14 @@ export function QuickAddTransactionModal() {
 
             <div>
               <label htmlFor="qa-note" className="mb-1 block text-xs font-medium text-slate-300">
-                Note <span className="text-slate-500">(optional)</span>
+                {t('common.note')} <span className="text-slate-500">({t('common.optional')})</span>
               </label>
               <input
                 id="qa-note"
                 type="text"
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                placeholder="e.g. Groceries, Rent, Transfer"
+                placeholder={t('quickAdd.notePlaceholder')}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
               />
             </div>
@@ -624,14 +637,18 @@ export function QuickAddTransactionModal() {
               onClick={close}
               className="rounded-lg border border-slate-700 bg-slate-950 px-4 py-2 text-xs font-medium text-slate-300 transition hover:bg-slate-800"
             >
-              Cancel
+              {t('common.cancel')}
             </button>
             <button
               type="submit"
               disabled={saving || (type === 'transfer' && destinationOptions.length === 0)}
               className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-60"
             >
-              {saving ? 'Saving...' : editingTransaction ? 'Save Changes' : 'Log Transaction'}
+              {saving
+                ? t('common.saving')
+                : editingTransaction
+                  ? t('common.saveChanges')
+                  : t('quickAdd.logTransaction')}
             </button>
           </div>
         </form>

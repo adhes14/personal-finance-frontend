@@ -1,3 +1,4 @@
+import { getIntlLocale, t } from '../i18n';
 import type {
   Account,
   AccountType,
@@ -450,9 +451,9 @@ export function getTransactionYearMonth(tx: Transaction): { year: number; month:
 }
 
 export function formatCategoryPath(categoryId: string | null, categories: Category[]): string {
-  if (!categoryId) return 'Uncategorized';
+  if (!categoryId) return t('common.uncategorized');
   const cat = categories.find((c) => c.id === categoryId);
-  if (!cat) return 'Unknown category';
+  if (!cat) return t('common.unknownCategory');
   if (!cat.parent_id) return cat.name;
   const parent = categories.find((c) => c.id === cat.parent_id);
   return parent ? `${parent.name} → ${cat.name}` : cat.name;
@@ -487,11 +488,12 @@ export function buildCategorySelectOptions(
     .filter((c) => c.parent_id === null || !parentIds.has(c.parent_id))
     .sort(sortFn);
 
+  const archivedSuffix = ` ${t('common.archivedParen')}`;
   const options: CategorySelectOption[] = [];
   for (const root of roots) {
     options.push({
       id: root.id,
-      label: root.is_archived ? `${root.name} (archived)` : root.name,
+      label: root.is_archived ? `${root.name}${archivedSuffix}` : root.name,
       type: root.type,
       isSubcategory: false,
     });
@@ -499,7 +501,7 @@ export function buildCategorySelectOptions(
     for (const child of children) {
       options.push({
         id: child.id,
-        label: `${root.name} → ${child.name}${child.is_archived ? ' (archived)' : ''}`,
+        label: `${root.name} → ${child.name}${child.is_archived ? archivedSuffix : ''}`,
         type: child.type,
         isSubcategory: true,
       });
@@ -582,30 +584,38 @@ export function compareTransactionsByRecency(a: Transaction, b: Transaction): nu
   return b.id.localeCompare(a.id);
 }
 
-const TIME_FORMATTER_HMS = new Intl.DateTimeFormat(undefined, {
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  hour12: false,
-});
+function getTimeFormatterHms(): Intl.DateTimeFormat {
+  return new Intl.DateTimeFormat(getIntlLocale(), {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
+}
 
-const FULL_DATETIME_FORMATTER = new Intl.DateTimeFormat(undefined, {
-  dateStyle: 'medium',
-  timeStyle: 'medium',
-});
+function getFullDateTimeFormatter(): Intl.DateTimeFormat {
+  return new Intl.DateTimeFormat(getIntlLocale(), {
+    dateStyle: 'medium',
+    timeStyle: 'medium',
+  });
+}
 
-const DAY_LABEL_FORMATTER = new Intl.DateTimeFormat('en-US', {
-  weekday: 'short',
-  month: 'short',
-  day: 'numeric',
-  timeZone: 'UTC',
-});
+function getDayLabelFormatter(): Intl.DateTimeFormat {
+  return new Intl.DateTimeFormat(getIntlLocale(), {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  });
+}
 
-const SHORT_MONTH_DAY_FORMATTER = new Intl.DateTimeFormat('en-US', {
-  month: 'short',
-  day: 'numeric',
-  timeZone: 'UTC',
-});
+function getShortMonthDayFormatter(): Intl.DateTimeFormat {
+  return new Intl.DateTimeFormat(getIntlLocale(), {
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  });
+}
 
 function parseCalendarDateUTC(dateKey: string): Date | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey);
@@ -638,13 +648,13 @@ function shiftDateKeyUTC(dateKey: string, deltaDays: number): string {
 export function formatTransactionTime(tx: Transaction): string | null {
   const ms = parseTimestampMs(tx.created_at);
   if (ms === 0) return null;
-  return TIME_FORMATTER_HMS.format(new Date(ms));
+  return getTimeFormatterHms().format(new Date(ms));
 }
 
 export function formatTransactionLoggedTooltip(tx: Transaction): string | undefined {
   const ms = parseTimestampMs(tx.created_at);
   if (ms === 0) return undefined;
-  return `Logged ${FULL_DATETIME_FORMATTER.format(new Date(ms))}`;
+  return t('common.loggedAt', { datetime: getFullDateTimeFormatter().format(new Date(ms)) });
 }
 
 function formatDayGroupLabel(
@@ -652,14 +662,14 @@ function formatDayGroupLabel(
   todayDate: string,
 ): { label: string; sublabel: string } {
   const d = parseCalendarDateUTC(dateKey);
-  const formatted = d ? DAY_LABEL_FORMATTER.format(d) : dateKey;
+  const formatted = d ? getDayLabelFormatter().format(d) : dateKey;
   const yesterdayDate = shiftDateKeyUTC(todayDate, -1);
 
   if (dateKey === todayDate) {
-    return { label: `Today · ${formatted}`, sublabel: dateKey };
+    return { label: `${t('common.today')} · ${formatted}`, sublabel: dateKey };
   }
   if (dateKey === yesterdayDate) {
-    return { label: `Yesterday · ${formatted}`, sublabel: dateKey };
+    return { label: `${t('common.yesterday')} · ${formatted}`, sublabel: dateKey };
   }
   return { label: formatted, sublabel: dateKey };
 }
@@ -706,20 +716,20 @@ function getRootCategoryBucket(
   categoryById: Map<string, Category>,
 ): { key: string; label: string; sublabel?: string } {
   if (tx.type === 'adjustment') {
-    return { key: 'type:adjustment', label: 'Reconciliation Adjustments', sublabel: 'adjustment' };
+    return { key: 'type:adjustment', label: t('transactions.bucketAdjustments'), sublabel: 'adjustment' };
   }
   if (tx.type === 'valuation') {
-    return { key: 'type:valuation', label: 'Valuations / Gain-Loss', sublabel: 'valuation' };
+    return { key: 'type:valuation', label: t('transactions.bucketValuations'), sublabel: 'valuation' };
   }
   if (tx.type === 'transfer' && !tx.category_id) {
-    return { key: 'type:neutral-transfer', label: 'Neutral Transfers', sublabel: 'transfer' };
+    return { key: 'type:neutral-transfer', label: t('transactions.bucketNeutralTransfers'), sublabel: 'transfer' };
   }
   if (!tx.category_id) {
-    return { key: 'cat:uncategorized', label: 'Uncategorized', sublabel: tx.type };
+    return { key: 'cat:uncategorized', label: t('common.uncategorized'), sublabel: tx.type };
   }
   const cat = categoryById.get(tx.category_id);
   if (!cat) {
-    return { key: 'cat:unknown', label: 'Unknown category', sublabel: tx.type };
+    return { key: 'cat:unknown', label: t('common.unknownCategory'), sublabel: tx.type };
   }
   const root = cat.parent_id ? (categoryById.get(cat.parent_id) ?? cat) : cat;
   return { key: `cat:${root.id}`, label: root.name, sublabel: root.type };
@@ -764,12 +774,13 @@ export function groupTransactions(
 
   if (groupBy === 'none') {
     const totals = summarizeGroupItems(sorted);
-    return [{ key: 'all', label: 'All transactions', items: sorted, ...totals }];
+    return [{ key: 'all', label: t('transactions.groupAllLabel'), items: sorted, ...totals }];
   }
 
   const todayDate = context.todayDate ?? getTodayDateInputValue();
   const accountById = new Map(context.accounts.map((a) => [a.id, a]));
   const categoryById = new Map(context.categories.map((c) => [c.id, c]));
+  const shortMonthDayFmt = getShortMonthDayFormatter();
 
   const buckets = new Map<string, { label: string; sublabel?: string; items: Transaction[] }>();
 
@@ -789,11 +800,14 @@ export function groupTransactions(
       const range = getTransactionWeekRange(dateKey, true);
       const startObj = parseCalendarDateUTC(range.start);
       const endObj = parseCalendarDateUTC(range.end);
-      const startLabel = startObj ? SHORT_MONTH_DAY_FORMATTER.format(startObj) : range.start;
-      const endLabel = endObj ? SHORT_MONTH_DAY_FORMATTER.format(endObj) : range.end;
+      const startLabel = startObj ? shortMonthDayFmt.format(startObj) : range.start;
+      const endLabel = endObj ? shortMonthDayFmt.format(endObj) : range.end;
       key = range.key;
       label = startLabel === endLabel ? startLabel : `${startLabel} – ${endLabel}`;
-      sublabel = range.start === range.end ? range.start : `${range.start} to ${range.end}`;
+      sublabel =
+        range.start === range.end
+          ? range.start
+          : `${range.start} ${t('common.to')} ${range.end}`;
     } else if (groupBy === 'category') {
       const bucket = getRootCategoryBucket(tx, categoryById);
       key = bucket.key;
@@ -802,7 +816,7 @@ export function groupTransactions(
     } else {
       const acc = accountById.get(tx.account_id);
       key = `acc:${tx.account_id}`;
-      label = acc?.name ?? 'Deleted account';
+      label = acc?.name ?? t('common.deletedAccount');
       sublabel = acc?.currency_unit.toUpperCase();
     }
 

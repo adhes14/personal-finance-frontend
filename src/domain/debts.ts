@@ -1,4 +1,5 @@
 import type { MultiTableWrite } from '../db/mutations';
+import { t } from '../i18n';
 import type {
   Account,
   AnnualPlan,
@@ -116,15 +117,15 @@ export function getDebtScheduleLabel(type: DebtScheduleType, annualRate: number 
   const isZero = !Number.isFinite(rate) || rate <= 0;
   switch (type) {
     case 'bullet':
-      return isZero ? '0% Single Payment' : 'Bullet (Interest at Maturity)';
+      return isZero ? t('debtSchedule.bulletZero') : t('debtSchedule.bulletInterest');
     case 'equal_installments':
-      return isZero ? '0% Equal Installments' : 'Equal Installments';
+      return isZero ? t('debtSchedule.equalZero') : t('debtSchedule.equalInterest');
     case 'french':
-      return isZero ? '0% Equal Installments' : 'French (Fixed Payment)';
+      return isZero ? t('debtSchedule.equalZero') : t('debtSchedule.french');
     case 'german':
-      return isZero ? '0% Equal Installments' : 'German (Fixed Principal)';
+      return isZero ? t('debtSchedule.equalZero') : t('debtSchedule.german');
     case 'interest_only':
-      return 'Interest-Only (American)';
+      return t('debtSchedule.interestOnly');
   }
 }
 

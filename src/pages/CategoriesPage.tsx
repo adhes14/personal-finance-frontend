@@ -21,8 +21,9 @@ import {
   reorderSiblingCategories,
   validateCategoryHierarchy,
 } from '../domain/categoryRules';
-import { CATEGORY_TYPE_META, CATEGORY_TYPES_ORDERED } from '../domain/currencies';
+import { CATEGORY_TYPES_ORDERED, getCategoryTypeLabel } from '../domain/currencies';
 import { seedStarterCategoriesLocally } from '../domain/defaultCategories';
+import { useI18n } from '../i18n/I18nContext';
 import type { Category, CategoryType } from '../types/domain';
 
 interface CategoryFormState {
@@ -33,6 +34,7 @@ interface CategoryFormState {
 
 export function CategoriesPage() {
   const { user } = useAuth();
+  const { t, locale } = useI18n();
 
   const [activeType, setActiveType] = useState<CategoryType>('expense');
   const [showArchived, setShowArchived] = useState(false);
@@ -149,7 +151,7 @@ export function CategoriesPage() {
       const created = await seedStarterCategoriesLocally(user.id);
       setNotice({
         kind: 'info',
-        text: `Loaded ${created.length} starter categories across all 5 types. Changes queued for sync.`,
+        text: t('categories.noticeSeeded', { count: created.length }),
       });
     } finally {
       setSeeding(false);
@@ -208,12 +210,14 @@ export function CategoriesPage() {
       setNotice({
         kind: 'info',
         text: editingCategory
-          ? `Updated category "${record.name}".`
-          : `Created ${parentId ? 'subcategory' : 'category'} "${record.name}".`,
+          ? t('categories.noticeUpdated', { name: record.name })
+          : t(parentId ? 'categories.noticeCreatedSubcategory' : 'categories.noticeCreatedCategory', {
+              name: record.name,
+            }),
       });
       closeModal();
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Failed to save category.');
+      setFormError(err instanceof Error ? err.message : t('categories.errSaveFailed'));
     } finally {
       setSaving(false);
     }
@@ -223,9 +227,9 @@ export function CategoriesPage() {
     await saveLocalRecord('categories', { ...category, is_archived: !category.is_archived });
     setNotice({
       kind: 'info',
-      text: category.is_archived
-        ? `Restored "${category.name}".`
-        : `Archived "${category.name}".`,
+      text: t(category.is_archived ? 'categories.noticeRestored' : 'categories.noticeArchived', {
+        name: category.name,
+      }),
     });
   }
 
@@ -234,12 +238,12 @@ export function CategoriesPage() {
     if (result === 'archived') {
       setNotice({
         kind: 'warning',
-        text: `"${category.name}" is used by transactions or annual plans, so it was archived instead of deleted to preserve historical reports.`,
+        text: t('categories.noticeAutoArchived', { name: category.name }),
       });
     } else if (result === 'deleted') {
       setNotice({
         kind: 'info',
-        text: `Deleted category "${category.name}".`,
+        text: t('categories.noticeDeleted', { name: category.name }),
       });
     }
   }
@@ -251,10 +255,8 @@ export function CategoriesPage() {
       <div className="space-y-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h2 className="text-xl font-semibold text-slate-100">Categories Taxonomy</h2>
-            <p className="mt-1 text-sm text-slate-400">
-              Organize a 2-level hierarchy (Parent → Subcategory) across all 5 category types. Deleting referenced categories archives them safely.
-            </p>
+            <h2 className="text-xl font-semibold text-slate-100">{t('categories.title')}</h2>
+            <p className="mt-1 text-sm text-slate-400">{t('categories.subtitle')}</p>
           </div>
           <div className="flex items-center gap-2">
             {allCategories.length === 0 && (
@@ -265,7 +267,7 @@ export function CategoriesPage() {
                 className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/20 disabled:opacity-60"
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                {seeding ? 'Loading...' : 'Load Starter Categories'}
+                {seeding ? t('common.loading') : t('categories.loadStarter')}
               </button>
             )}
             <button
@@ -274,7 +276,7 @@ export function CategoriesPage() {
               className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400"
             >
               <Plus className="h-4 w-4" />
-              New Category
+              {t('categories.newCategory')}
             </button>
           </div>
         </div>
@@ -292,7 +294,7 @@ export function CategoriesPage() {
               type="button"
               onClick={() => setNotice(null)}
               className="rounded p-0.5 hover:bg-white/10"
-              aria-label="Dismiss notice"
+              aria-label={t('common.dismissNotice')}
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -300,21 +302,21 @@ export function CategoriesPage() {
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Category types">
-            {CATEGORY_TYPES_ORDERED.map((t) => (
+          <div className="flex flex-wrap gap-1.5" role="tablist" aria-label={t('categories.typesAria')}>
+            {CATEGORY_TYPES_ORDERED.map((catType) => (
               <button
-                key={t}
+                key={catType}
                 type="button"
                 role="tab"
-                aria-selected={activeType === t}
-                onClick={() => setActiveType(t)}
+                aria-selected={activeType === catType}
+                onClick={() => setActiveType(catType)}
                 className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                  activeType === t
+                  activeType === catType
                     ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-inset ring-emerald-500/30'
                     : 'border border-slate-800 bg-slate-900/60 text-slate-400 hover:text-slate-100'
                 }`}
               >
-                {CATEGORY_TYPE_META[t].label} ({countsByType[t]})
+                {getCategoryTypeLabel(catType, locale)} ({countsByType[catType]})
               </button>
             ))}
           </div>
@@ -326,17 +328,15 @@ export function CategoriesPage() {
               onChange={(e) => setShowArchived(e.target.checked)}
               className="rounded border-slate-700 bg-slate-900 accent-emerald-500"
             />
-            Show archived ({archivedCount})
+            {t('common.showArchived', { count: archivedCount })}
           </label>
         </div>
 
         {allCategories.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 px-6 py-12 text-center">
             <FolderTree className="mx-auto h-8 w-8 text-slate-600" />
-            <h3 className="mt-3 text-sm font-semibold text-slate-200">No categories yet</h3>
-            <p className="mt-1 text-xs text-slate-400">
-              Load our recommended 2-level personal finance taxonomy or create your own categories from scratch.
-            </p>
+            <h3 className="mt-3 text-sm font-semibold text-slate-200">{t('categories.emptyTitle')}</h3>
+            <p className="mt-1 text-xs text-slate-400">{t('categories.emptySubtitle')}</p>
             <div className="mt-4 flex flex-wrap justify-center gap-2">
               <button
                 type="button"
@@ -345,7 +345,7 @@ export function CategoriesPage() {
                 className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400"
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                {seeding ? 'Loading...' : 'Load Starter Categories'}
+                {seeding ? t('common.loading') : t('categories.loadStarter')}
               </button>
               <button
                 type="button"
@@ -353,14 +353,16 @@ export function CategoriesPage() {
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
               >
                 <Plus className="h-3.5 w-3.5" />
-                Create Manually
+                {t('categories.createManually')}
               </button>
             </div>
           </div>
         ) : tree.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 px-6 py-10 text-center">
             <p className="text-sm font-medium text-slate-300">
-              No {CATEGORY_TYPE_META[activeType].label.toLowerCase()} categories shown
+              {t('categories.emptyType', {
+                type: getCategoryTypeLabel(activeType, locale).toLowerCase(),
+              })}
             </p>
             <button
               type="button"
@@ -368,7 +370,7 @@ export function CategoriesPage() {
               className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400"
             >
               <Plus className="h-3.5 w-3.5" />
-              Add {CATEGORY_TYPE_META[activeType].label} Category
+              {t('categories.addTypeCategory', { type: getCategoryTypeLabel(activeType, locale) })}
             </button>
           </div>
         ) : (
@@ -386,11 +388,13 @@ export function CategoriesPage() {
                   <div className="flex min-w-0 items-center gap-2.5">
                     <span className="truncate text-sm font-semibold text-slate-100">{parent.name}</span>
                     <span className="rounded-full border border-slate-700 bg-slate-950 px-2 py-0.5 text-[10px] text-slate-400">
-                      {children.length} {children.length === 1 ? 'sub' : 'subs'}
+                      {t(children.length === 1 ? 'categories.subOne' : 'categories.subMany', {
+                        count: children.length,
+                      })}
                     </span>
                     {parent.is_archived && (
                       <span className="rounded-full border border-slate-600 bg-slate-800 px-2 py-0.5 text-[10px] font-medium text-slate-300">
-                        Archived
+                        {t('common.archived')}
                       </span>
                     )}
                   </div>
@@ -401,8 +405,8 @@ export function CategoriesPage() {
                       disabled={pIdx === 0}
                       onClick={() => void reorderSiblingCategories(parentList, pIdx, pIdx - 1)}
                       className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100 disabled:opacity-30"
-                      title="Move up"
-                      aria-label={`Move ${parent.name} up`}
+                      title={t('common.moveUp')}
+                      aria-label={t('categories.moveUpAria', { name: parent.name })}
                     >
                       <ArrowUp className="h-3.5 w-3.5" />
                     </button>
@@ -411,8 +415,8 @@ export function CategoriesPage() {
                       disabled={pIdx === parentList.length - 1}
                       onClick={() => void reorderSiblingCategories(parentList, pIdx, pIdx + 1)}
                       className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100 disabled:opacity-30"
-                      title="Move down"
-                      aria-label={`Move ${parent.name} down`}
+                      title={t('common.moveDown')}
+                      aria-label={t('categories.moveDownAria', { name: parent.name })}
                     >
                       <ArrowDown className="h-3.5 w-3.5" />
                     </button>
@@ -421,18 +425,18 @@ export function CategoriesPage() {
                         type="button"
                         onClick={() => openCreateSubcategoryModal(parent)}
                         className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] font-medium text-slate-300 transition hover:border-emerald-500/40 hover:text-emerald-300"
-                        title="Add subcategory"
+                        title={t('categories.addSubTooltip')}
                       >
                         <Plus className="h-3 w-3" />
-                        Sub
+                        {t('categories.subButton')}
                       </button>
                     )}
                     <button
                       type="button"
                       onClick={() => openEditModal(parent)}
                       className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
-                      title="Edit category"
-                      aria-label={`Edit ${parent.name}`}
+                      title={t('categories.editCatTooltip')}
+                      aria-label={t('common.editItem', { name: parent.name })}
                     >
                       <Pencil className="h-3.5 w-3.5" />
                     </button>
@@ -440,8 +444,15 @@ export function CategoriesPage() {
                       type="button"
                       onClick={() => void handleToggleArchive(parent)}
                       className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-amber-300"
-                      title={parent.is_archived ? 'Restore category' : 'Archive category'}
-                      aria-label={parent.is_archived ? `Restore ${parent.name}` : `Archive ${parent.name}`}
+                      title={
+                        parent.is_archived
+                          ? t('categories.restoreCatTooltip')
+                          : t('categories.archiveCatTooltip')
+                      }
+                      aria-label={t(
+                        parent.is_archived ? 'common.restoreItem' : 'common.archiveItem',
+                        { name: parent.name },
+                      )}
                     >
                       {parent.is_archived ? (
                         <ArchiveRestore className="h-3.5 w-3.5" />
@@ -453,8 +464,8 @@ export function CategoriesPage() {
                       type="button"
                       onClick={() => void handleDelete(parent)}
                       className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-500/10 hover:text-rose-400"
-                      title="Delete category (auto-archives if referenced)"
-                      aria-label={`Delete ${parent.name}`}
+                      title={t('categories.deleteCatTooltip')}
+                      aria-label={t('common.deleteItem', { name: parent.name })}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -475,7 +486,7 @@ export function CategoriesPage() {
                           <span className="text-slate-200">{sub.name}</span>
                           {sub.is_archived && (
                             <span className="rounded-full border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
-                              Archived
+                              {t('common.archived')}
                             </span>
                           )}
                         </div>
@@ -485,8 +496,8 @@ export function CategoriesPage() {
                             disabled={cIdx === 0}
                             onClick={() => void reorderSiblingCategories(children, cIdx, cIdx - 1)}
                             className="rounded p-1 text-slate-500 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-30"
-                            title="Move up"
-                            aria-label={`Move ${sub.name} up`}
+                            title={t('common.moveUp')}
+                            aria-label={t('categories.moveUpAria', { name: sub.name })}
                           >
                             <ArrowUp className="h-3 w-3" />
                           </button>
@@ -495,8 +506,8 @@ export function CategoriesPage() {
                             disabled={cIdx === children.length - 1}
                             onClick={() => void reorderSiblingCategories(children, cIdx, cIdx + 1)}
                             className="rounded p-1 text-slate-500 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-30"
-                            title="Move down"
-                            aria-label={`Move ${sub.name} down`}
+                            title={t('common.moveDown')}
+                            aria-label={t('categories.moveDownAria', { name: sub.name })}
                           >
                             <ArrowDown className="h-3 w-3" />
                           </button>
@@ -504,8 +515,8 @@ export function CategoriesPage() {
                             type="button"
                             onClick={() => openEditModal(sub)}
                             className="rounded p-1 text-slate-500 hover:bg-slate-800 hover:text-slate-100"
-                            title="Edit subcategory"
-                            aria-label={`Edit ${sub.name}`}
+                            title={t('categories.editSubTooltip')}
+                            aria-label={t('common.editItem', { name: sub.name })}
                           >
                             <Pencil className="h-3 w-3" />
                           </button>
@@ -513,8 +524,15 @@ export function CategoriesPage() {
                             type="button"
                             onClick={() => void handleToggleArchive(sub)}
                             className="rounded p-1 text-slate-500 hover:bg-slate-800 hover:text-amber-300"
-                            title={sub.is_archived ? 'Restore subcategory' : 'Archive subcategory'}
-                            aria-label={sub.is_archived ? `Restore ${sub.name}` : `Archive ${sub.name}`}
+                            title={
+                              sub.is_archived
+                                ? t('categories.restoreSubTooltip')
+                                : t('categories.archiveSubTooltip')
+                            }
+                            aria-label={t(
+                              sub.is_archived ? 'common.restoreItem' : 'common.archiveItem',
+                              { name: sub.name },
+                            )}
                           >
                             {sub.is_archived ? (
                               <ArchiveRestore className="h-3 w-3" />
@@ -526,8 +544,8 @@ export function CategoriesPage() {
                             type="button"
                             onClick={() => void handleDelete(sub)}
                             className="rounded p-1 text-slate-500 hover:bg-rose-500/10 hover:text-rose-400"
-                            title="Delete subcategory (auto-archives if referenced)"
-                            aria-label={`Delete ${sub.name}`}
+                            title={t('categories.deleteSubTooltip')}
+                            aria-label={t('common.deleteItem', { name: sub.name })}
                           >
                             <Trash2 className="h-3 w-3" />
                           </button>
@@ -553,16 +571,16 @@ export function CategoriesPage() {
             <div className="mb-4 flex items-center justify-between">
               <h3 id="category-modal-title" className="text-base font-semibold text-slate-100">
                 {editingCategory
-                  ? 'Edit Category'
+                  ? t('categories.editCategory')
                   : form.parentId
-                    ? 'New Subcategory'
-                    : 'New Category'}
+                    ? t('categories.newSubcategory')
+                    : t('categories.newCategory')}
               </h3>
               <button
                 type="button"
                 onClick={closeModal}
                 className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
-                aria-label="Close modal"
+                aria-label={t('common.closeModal')}
               >
                 <X className="h-4 w-4" />
               </button>
@@ -577,7 +595,7 @@ export function CategoriesPage() {
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
                 <label htmlFor="cat-name" className="mb-1 block text-xs font-medium text-slate-300">
-                  Category Name
+                  {t('categories.nameLabel')}
                 </label>
                 <input
                   id="cat-name"
@@ -585,14 +603,14 @@ export function CategoriesPage() {
                   required
                   value={form.name}
                   onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}
-                  placeholder="e.g. Groceries, Emergency Fund"
+                  placeholder={t('categories.namePlaceholder')}
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
                 />
               </div>
 
               <div>
                 <label htmlFor="cat-type" className="mb-1 block text-xs font-medium text-slate-300">
-                  Type
+                  {t('common.type')}
                 </label>
                 <select
                   id="cat-type"
@@ -607,22 +625,20 @@ export function CategoriesPage() {
                   }
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500 disabled:opacity-60"
                 >
-                  {CATEGORY_TYPES_ORDERED.map((t) => (
-                    <option key={t} value={t}>
-                      {CATEGORY_TYPE_META[t].label}
+                  {CATEGORY_TYPES_ORDERED.map((catType) => (
+                    <option key={catType} value={catType}>
+                      {getCategoryTypeLabel(catType, locale)}
                     </option>
                   ))}
                 </select>
                 {editingHasChildren && (
-                  <p className="mt-1 text-[11px] text-slate-500">
-                    Type is locked because this category has subcategories.
-                  </p>
+                  <p className="mt-1 text-[11px] text-slate-500">{t('categories.typeLockedHint')}</p>
                 )}
               </div>
 
               <div>
                 <label htmlFor="cat-parent" className="mb-1 block text-xs font-medium text-slate-300">
-                  Parent Category (optional)
+                  {t('categories.parentLabel')}
                 </label>
                 <select
                   id="cat-parent"
@@ -631,16 +647,14 @@ export function CategoriesPage() {
                   onChange={(e) => setForm((prev) => ({ ...prev, parentId: e.target.value }))}
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500 disabled:opacity-60"
                 >
-                  <option value="">None (Top-level Parent Category)</option>
+                  <option value="">{t('categories.parentNone')}</option>
                   {availableParents.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name}
                     </option>
                   ))}
                 </select>
-                <p className="mt-1 text-[11px] text-slate-500">
-                  Only top-level categories are listed (maximum 2 hierarchy levels).
-                </p>
+                <p className="mt-1 text-[11px] text-slate-500">{t('categories.parentHint')}</p>
               </div>
 
               <div className="flex justify-end gap-2 pt-2">
@@ -649,14 +663,18 @@ export function CategoriesPage() {
                   onClick={closeModal}
                   className="rounded-lg border border-slate-700 bg-slate-950 px-4 py-2 text-xs font-medium text-slate-300 transition hover:bg-slate-800"
                 >
-                  Cancel
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
                   className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-60"
                 >
-                  {saving ? 'Saving...' : editingCategory ? 'Save Changes' : 'Create'}
+                  {saving
+                    ? t('common.saving')
+                    : editingCategory
+                      ? t('common.saveChanges')
+                      : t('common.create')}
                 </button>
               </div>
             </form>

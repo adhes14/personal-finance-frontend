@@ -16,13 +16,14 @@ import { useAuth } from '../auth/AuthContext';
 import { AppLayout } from '../components/AppLayout';
 import { db } from '../db/database';
 import { saveLocalRecord, softDeleteLocalRecord } from '../db/mutations';
-import { ALL_CURRENCY_PRESETS, FIAT_CURRENCIES } from '../domain/currencies';
+import { ALL_CURRENCY_PRESETS, FIAT_CURRENCIES, getCurrencyLabel } from '../domain/currencies';
 import {
   formatRatePreview,
   normalizeDecimalString,
   resolveExchangeRate,
   validateDecimalInput,
 } from '../domain/decimal';
+import { useI18n } from '../i18n/I18nContext';
 import { useSync } from '../sync/SyncContext';
 import type { ExchangeRate } from '../types/domain';
 
@@ -35,6 +36,7 @@ function todayDateInputValue(): string {
 export function CurrenciesPage() {
   const { user, updateBaseCurrency } = useAuth();
   const { isOnline } = useSync();
+  const { t, locale, intlLocale } = useI18n();
 
   const currentBase = user?.base_currency ?? 'USD';
   const isBasePreset = FIAT_CURRENCIES.some((c) => c.code === currentBase.toUpperCase());
@@ -103,7 +105,7 @@ export function CurrenciesPage() {
 
     const code = (basePreset === CUSTOM_BASE_OPTION ? customBase : basePreset).trim().toUpperCase();
     if (!/^[A-Z0-9_-]{2,10}$/.test(code)) {
-      setBaseFeedback({ kind: 'error', text: 'Currency code must be 2 to 10 characters (A-Z, 0-9, -, _).' });
+      setBaseFeedback({ kind: 'error', text: t('currencies.errCodeFormat') });
       return;
     }
 
@@ -112,12 +114,12 @@ export function CurrenciesPage() {
       await updateBaseCurrency(code);
       setBaseFeedback({
         kind: 'success',
-        text: `Base currency updated to ${code}. Consolidated balances now report in ${code}.`,
+        text: t('currencies.noticeBaseUpdated', { code }),
       });
     } catch (err) {
       setBaseFeedback({
         kind: 'error',
-        text: getErrorMessage(err, 'Failed to update base currency.'),
+        text: getErrorMessage(err, t('currencies.errBaseUpdateFailed')),
       });
     } finally {
       setBaseSaving(false);
@@ -161,11 +163,11 @@ export function CurrenciesPage() {
     const to = toUnit.trim().toUpperCase();
 
     if (!/^[A-Z0-9_-]{2,10}$/.test(from) || !/^[A-Z0-9_-]{2,10}$/.test(to)) {
-      setRateError('Currency/asset codes must be 2 to 10 characters (A-Z, 0-9, -, _).');
+      setRateError(t('currencies.errPairFormat'));
       return;
     }
     if (from === to) {
-      setRateError('Source and target units must be different.');
+      setRateError(t('currencies.errSameUnits'));
       return;
     }
 
@@ -208,13 +210,15 @@ export function CurrenciesPage() {
 
       await saveLocalRecord('exchangeRates', record);
       setRateNotice(
-        editingRate
-          ? `Updated rate: 1 ${from} = ${formatRatePreview(Number(normalizedRate))} ${to}.`
-          : `Saved rate: 1 ${from} = ${formatRatePreview(Number(normalizedRate))} ${to}.`,
+        t(editingRate ? 'currencies.noticeRateUpdated' : 'currencies.noticeRateSaved', {
+          from,
+          rate: formatRatePreview(Number(normalizedRate)),
+          to,
+        }),
       );
       resetRateForm();
     } catch (err) {
-      setRateError(err instanceof Error ? err.message : 'Failed to save exchange rate.');
+      setRateError(err instanceof Error ? err.message : t('currencies.errRateSaveFailed'));
     } finally {
       setRateSaving(false);
     }
@@ -225,7 +229,9 @@ export function CurrenciesPage() {
     if (editingRate?.id === rate.id) {
       resetRateForm();
     }
-    setRateNotice(`Deleted rate ${rate.from_unit} → ${rate.to_unit}.`);
+    setRateNotice(
+      t('currencies.noticeRateDeleted', { from: rate.from_unit, to: rate.to_unit }),
+    );
   }
 
   const previewRateNum = Number(rateValue.replace(/,/g, ''));
@@ -240,10 +246,8 @@ export function CurrenciesPage() {
     <AppLayout>
       <div className="space-y-6">
         <div>
-          <h2 className="text-xl font-semibold text-slate-100">Currencies &amp; Exchange Rates</h2>
-          <p className="mt-1 text-sm text-slate-400">
-            Configure your primary reporting currency and maintain manual reference exchange rates (up to 8 decimals).
-          </p>
+          <h2 className="text-xl font-semibold text-slate-100">{t('currencies.title')}</h2>
+          <p className="mt-1 text-sm text-slate-400">{t('currencies.subtitle')}</p>
         </div>
 
         {/* Section 1: Base Currency */}
@@ -254,16 +258,17 @@ export function CurrenciesPage() {
                 <Coins className="h-4 w-4" />
               </div>
               <div>
-                <h3 className="text-sm font-semibold text-slate-100">Base Reporting Currency</h3>
+                <h3 className="text-sm font-semibold text-slate-100">{t('currencies.baseTitle')}</h3>
                 <p className="text-xs text-slate-400">
-                  Current base currency: <strong className="font-mono text-slate-200">{currentBase}</strong>
+                  {t('currencies.currentBase')}{' '}
+                  <strong className="font-mono text-slate-200">{currentBase}</strong>
                 </p>
               </div>
             </div>
             {!isOnline && (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-300">
                 <WifiOff className="h-3 w-3" />
-                Online connection required
+                {t('currencies.onlineRequired')}
               </span>
             )}
           </div>
@@ -281,7 +286,7 @@ export function CurrenciesPage() {
                 type="button"
                 onClick={() => setBaseFeedback(null)}
                 className="rounded p-0.5 hover:bg-white/10"
-                aria-label="Dismiss"
+                aria-label={t('common.dismiss')}
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -291,7 +296,7 @@ export function CurrenciesPage() {
           <form onSubmit={handleSaveBaseCurrency} className="mt-4 flex flex-wrap items-end gap-3">
             <div className="min-w-[200px] flex-1">
               <label htmlFor="base-currency-select" className="mb-1 block text-xs font-medium text-slate-300">
-                Select Base Currency
+                {t('currencies.selectBase')}
               </label>
               <select
                 id="base-currency-select"
@@ -302,17 +307,17 @@ export function CurrenciesPage() {
               >
                 {FIAT_CURRENCIES.map((c) => (
                   <option key={c.code} value={c.code}>
-                    {c.code} — {c.label}
+                    {c.code} — {getCurrencyLabel(c.code, locale)}
                   </option>
                 ))}
-                <option value={CUSTOM_BASE_OPTION}>Custom currency code...</option>
+                <option value={CUSTOM_BASE_OPTION}>{t('currencies.customOption')}</option>
               </select>
             </div>
 
             {basePreset === CUSTOM_BASE_OPTION && (
               <div className="w-36">
                 <label htmlFor="base-currency-custom" className="mb-1 block text-xs font-medium text-slate-300">
-                  Custom Code
+                  {t('currencies.customCode')}
                 </label>
                 <input
                   id="base-currency-custom"
@@ -321,7 +326,7 @@ export function CurrenciesPage() {
                   value={customBase}
                   onChange={(e) => setCustomBase(e.target.value.toUpperCase())}
                   disabled={!isOnline}
-                  placeholder="e.g. CHF"
+                  placeholder="CHF"
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm uppercase text-slate-100 outline-none focus:border-emerald-500 disabled:opacity-50"
                 />
               </div>
@@ -332,7 +337,7 @@ export function CurrenciesPage() {
               disabled={!isOnline || baseSaving}
               className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {baseSaving ? 'Saving...' : 'Save Base Currency'}
+              {baseSaving ? t('common.saving') : t('currencies.saveBase')}
             </button>
           </form>
         </section>
@@ -340,10 +345,8 @@ export function CurrenciesPage() {
         {/* Section 2: Active Account Units Coverage */}
         {activeForeignUnits.length > 0 && (
           <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
-            <h3 className="text-sm font-semibold text-slate-100">Active Account Unit Coverage</h3>
-            <p className="mt-1 text-xs text-slate-400">
-              Non-base currencies and assets currently used in your active accounts (inverse rates are calculated automatically).
-            </p>
+            <h3 className="text-sm font-semibold text-slate-100">{t('currencies.coverageTitle')}</h3>
+            <p className="mt-1 text-xs text-slate-400">{t('currencies.coverageSubtitle')}</p>
             <div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
               {activeForeignUnits.map(({ unit, resolution }) => (
                 <div
@@ -359,13 +362,13 @@ export function CurrenciesPage() {
                         <CheckCircle2 className="h-3 w-3 shrink-0" />
                         <span>
                           1 {unit} = {formatRatePreview(resolution.rate)} {currentBase}
-                          {resolution.source === 'inverse' ? ' (inverse)' : ''}
+                          {resolution.source === 'inverse' ? t('currencies.inverseSuffix') : ''}
                         </span>
                       </p>
                     ) : (
                       <p className="mt-0.5 flex items-center gap-1 text-[11px] text-amber-300">
                         <AlertTriangle className="h-3 w-3 shrink-0" />
-                        Missing rate
+                        {t('common.missingRate')}
                       </p>
                     )}
                   </div>
@@ -374,7 +377,7 @@ export function CurrenciesPage() {
                     onClick={() => prefillRateForUnit(unit)}
                     className="shrink-0 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-slate-200 transition hover:border-emerald-500/40 hover:text-emerald-300"
                   >
-                    {resolution.rate !== null ? 'Update' : 'Set Rate'}
+                    {resolution.rate !== null ? t('common.update') : t('currencies.setRate')}
                   </button>
                 </div>
               ))}
@@ -388,12 +391,10 @@ export function CurrenciesPage() {
             <div className="flex items-center gap-2">
               <ArrowRightLeft className="h-4 w-4 text-emerald-400" />
               <h3 className="text-sm font-semibold text-slate-100">
-                {editingRate ? 'Edit Exchange Rate' : 'Add Manual Rate'}
+                {editingRate ? t('currencies.editRateTitle') : t('currencies.addRateTitle')}
               </h3>
             </div>
-            <p className="mt-1 text-xs text-slate-400">
-              Changes are saved offline-first and queued for batch sync.
-            </p>
+            <p className="mt-1 text-xs text-slate-400">{t('currencies.rateFormSubtitle')}</p>
 
             {rateError && (
               <div className="mt-3 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
@@ -411,7 +412,7 @@ export function CurrenciesPage() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label htmlFor="rate-from" className="mb-1 block text-xs font-medium text-slate-300">
-                    From Unit
+                    {t('currencies.fromUnit')}
                   </label>
                   <input
                     id="rate-from"
@@ -427,7 +428,7 @@ export function CurrenciesPage() {
                 </div>
                 <div>
                   <label htmlFor="rate-to" className="mb-1 block text-xs font-medium text-slate-300">
-                    To Unit
+                    {t('currencies.toUnit')}
                   </label>
                   <input
                     id="rate-to"
@@ -445,7 +446,7 @@ export function CurrenciesPage() {
 
               <div>
                 <label htmlFor="rate-value" className="mb-1 block text-xs font-medium text-slate-300">
-                  Rate (up to 8 decimals)
+                  {t('currencies.rateLabel')}
                 </label>
                 <input
                   id="rate-value"
@@ -454,14 +455,14 @@ export function CurrenciesPage() {
                   required
                   value={rateValue}
                   onChange={(e) => setRateValue(e.target.value)}
-                  placeholder="e.g. 6.96 or 95000"
+                  placeholder={t('currencies.ratePlaceholder')}
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-slate-100 outline-none focus:border-emerald-500"
                 />
               </div>
 
               <div>
                 <label htmlFor="rate-date" className="mb-1 block text-xs font-medium text-slate-300">
-                  Effective Date
+                  {t('currencies.effectiveDate')}
                 </label>
                 <input
                   id="rate-date"
@@ -491,7 +492,11 @@ export function CurrenciesPage() {
                   className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-60"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  {rateSaving ? 'Saving...' : editingRate ? 'Update Rate' : 'Save Rate'}
+                  {rateSaving
+                    ? t('common.saving')
+                    : editingRate
+                      ? t('currencies.updateRate')
+                      : t('currencies.saveRate')}
                 </button>
                 {editingRate && (
                   <button
@@ -499,7 +504,7 @@ export function CurrenciesPage() {
                     onClick={resetRateForm}
                     className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
                   >
-                    Cancel
+                    {t('common.cancel')}
                   </button>
                 )}
               </div>
@@ -509,7 +514,7 @@ export function CurrenciesPage() {
           <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 lg:col-span-3">
             <div className="mb-3 flex items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-slate-100">
-                Saved Reference Rates ({sortedRates.length})
+                {t('currencies.savedRatesTitle', { count: sortedRates.length })}
               </h3>
             </div>
 
@@ -520,7 +525,7 @@ export function CurrenciesPage() {
                   type="button"
                   onClick={() => setRateNotice(null)}
                   className="rounded p-0.5 hover:bg-white/10"
-                  aria-label="Dismiss"
+                  aria-label={t('common.dismiss')}
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -529,7 +534,7 @@ export function CurrenciesPage() {
 
             {sortedRates.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-800 bg-slate-950/40 px-4 py-10 text-center text-xs text-slate-400">
-                No manual exchange rates saved yet. Add a rate on the left to convert foreign-currency accounts into {currentBase}.
+                {t('currencies.emptyRates', { base: currentBase })}
               </div>
             ) : (
               <div className="space-y-2">
@@ -545,7 +550,9 @@ export function CurrenciesPage() {
                           1 {rate.from_unit} = {formatRatePreview(num)} {rate.to_unit}
                         </p>
                         <p className="mt-0.5 text-[11px] text-slate-500">
-                          Effective {new Date(rate.effective_date).toLocaleDateString()} · Raw:{' '}
+                          {t('currencies.effectiveLabel', {
+                            date: new Date(rate.effective_date).toLocaleDateString(intlLocale),
+                          })}{' '}
                           <span className="font-mono text-slate-400">{rate.rate}</span>
                         </p>
                       </div>
@@ -554,8 +561,11 @@ export function CurrenciesPage() {
                           type="button"
                           onClick={() => startEditRate(rate)}
                           className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
-                          title="Edit rate"
-                          aria-label={`Edit ${rate.from_unit} to ${rate.to_unit}`}
+                          title={t('currencies.editRateTooltip')}
+                          aria-label={t('currencies.editPairAria', {
+                            from: rate.from_unit,
+                            to: rate.to_unit,
+                          })}
                         >
                           <Pencil className="h-3.5 w-3.5" />
                         </button>
@@ -563,8 +573,11 @@ export function CurrenciesPage() {
                           type="button"
                           onClick={() => void handleDeleteRate(rate)}
                           className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-500/10 hover:text-rose-400"
-                          title="Delete rate"
-                          aria-label={`Delete ${rate.from_unit} to ${rate.to_unit}`}
+                          title={t('currencies.deleteRateTooltip')}
+                          aria-label={t('currencies.deletePairAria', {
+                            from: rate.from_unit,
+                            to: rate.to_unit,
+                          })}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>

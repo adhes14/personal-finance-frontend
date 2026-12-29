@@ -8,7 +8,8 @@ import type {
   ReconciliationCheckpoint,
   Transaction,
 } from '../types/domain';
-import { buildAnnualPlanIndex, MONTH_LABELS_SHORT } from './annualPlan';
+import { t } from '../i18n';
+import { buildAnnualPlanIndex, getMonthLabelsShort } from './annualPlan';
 import { computeDebtProgress } from './debts';
 import { convertToBaseCurrency } from './decimal';
 import {
@@ -241,10 +242,15 @@ export function computeDashboardMetrics(input: ComputeDashboardInput): Dashboard
   const monthsIncluded = getMonthsForPeriod(period, now);
   const monthSet = new Set(monthsIncluded);
 
+  const monthLabelsShort = getMonthLabelsShort();
   const periodLabel =
     period.mode === 'ytd'
-      ? `YTD ${period.year} (Jan–${MONTH_LABELS_SHORT[monthsIncluded[monthsIncluded.length - 1] - 1]})`
-      : `${MONTH_LABELS_SHORT[monthsIncluded[0] - 1]} ${period.year}`;
+      ? t('dashboard.ytdLabel', {
+          year: period.year,
+          startMonth: monthLabelsShort[0],
+          endMonth: monthLabelsShort[monthsIncluded[monthsIncluded.length - 1] - 1],
+        })
+      : `${monthLabelsShort[monthsIncluded[0] - 1]} ${period.year}`;
 
   const planIndex = buildAnnualPlanIndex(annualPlans, period.year);
 
@@ -383,7 +389,7 @@ export function computeDashboardMetrics(input: ComputeDashboardInput): Dashboard
     const actualExpense = monthlyActualExpense[idx];
     return {
       month: idx + 1,
-      label: MONTH_LABELS_SHORT[idx],
+      label: monthLabelsShort[idx],
       plannedIncome,
       actualIncome,
       plannedExpense,

@@ -1,3 +1,4 @@
+import { t, type SupportedLocale, type TranslationKey } from '../i18n';
 import type { AccountType, CategoryType } from '../types/domain';
 
 export interface CurrencyPreset {
@@ -112,3 +113,26 @@ export const CATEGORY_TYPE_META: Record<CategoryType, TypeMeta<CategoryType>> = 
 };
 
 export const CATEGORY_TYPES_ORDERED: CategoryType[] = ['expense', 'income', 'savings', 'investment', 'debt'];
+
+export function getCurrencyLabel(code: string, localeOverride?: SupportedLocale): string {
+  const normalized = code.trim().toUpperCase();
+  const key = `currency.${normalized}` as TranslationKey;
+  const preset = ALL_CURRENCY_PRESETS.find((c) => c.code === normalized);
+  return preset ? t(key, undefined, localeOverride) : normalized;
+}
+
+export function getAccountTypeLabel(type: AccountType, localeOverride?: SupportedLocale): string {
+  return t(`accountType.${type}.label` as TranslationKey, undefined, localeOverride);
+}
+
+export function getAccountTypeDescription(type: AccountType, localeOverride?: SupportedLocale): string {
+  return t(`accountType.${type}.description` as TranslationKey, undefined, localeOverride);
+}
+
+export function getCategoryTypeLabel(type: CategoryType, localeOverride?: SupportedLocale): string {
+  return t(`categoryType.${type}.label` as TranslationKey, undefined, localeOverride);
+}
+
+export function getCategoryTypeDescription(type: CategoryType, localeOverride?: SupportedLocale): string {
+  return t(`categoryType.${type}.description` as TranslationKey, undefined, localeOverride);
+}

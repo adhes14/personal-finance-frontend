@@ -19,7 +19,8 @@ import { useAuth } from '../auth/AuthContext';
 import { AnnualEvolutionChart } from '../components/AnnualEvolutionChart';
 import { AppLayout } from '../components/AppLayout';
 import { db } from '../db/database';
-import { MONTH_LABELS_FULL } from '../domain/annualPlan';
+import { getMonthLabelsFull } from '../domain/annualPlan';
+import { getAccountTypeLabel } from '../domain/currencies';
 import {
   computeDashboardMetrics,
   type CategoryExecutionRow,
@@ -29,16 +30,18 @@ import {
 import { formatAmount } from '../domain/decimal';
 import { exportWorkspaceToJsonFile } from '../domain/exportJson';
 import { getCurrentYearMonth } from '../domain/transactions';
+import type { TranslationKey } from '../i18n';
+import { useI18n } from '../i18n/I18nContext';
 import { useSync } from '../sync/SyncContext';
 import type { CategoryType } from '../types/domain';
 import { HealthBadge } from './ReconcilePage';
 
-const EXECUTION_TABS: Array<{ type: CategoryType; label: string }> = [
-  { type: 'expense', label: 'Expenses' },
-  { type: 'savings', label: 'Savings' },
-  { type: 'investment', label: 'Investments' },
-  { type: 'debt', label: 'Debt' },
-  { type: 'income', label: 'Income' },
+const EXECUTION_TABS: Array<{ type: CategoryType; labelKey: TranslationKey }> = [
+  { type: 'expense', labelKey: 'dashboard.tabExpenses' },
+  { type: 'savings', labelKey: 'dashboard.tabSavings' },
+  { type: 'investment', labelKey: 'dashboard.tabInvestments' },
+  { type: 'debt', labelKey: 'dashboard.tabDebt' },
+  { type: 'income', labelKey: 'dashboard.tabIncome' },
 ];
 
 const TRAFFIC_LIGHT_BAR: Record<TrafficLight, string> = {
@@ -66,6 +69,7 @@ function ExecutionProgressBar({
   isExpanded: boolean;
   onToggleExpand?: () => void;
 }) {
+  const { t } = useI18n();
   const widthPct =
     row.percent !== null ? Math.min(100, Math.max(0, row.percent)) : row.actual > 0 ? 100 : 0;
 
@@ -78,7 +82,7 @@ function ExecutionProgressBar({
               type="button"
               onClick={onToggleExpand}
               aria-expanded={isExpanded}
-              aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${row.category.name}`}
+              aria-label={`${isExpanded ? t('common.collapse') : t('common.expand')} ${row.category.name}`}
               className="rounded p-0.5 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
             >
               {isExpanded ? (
@@ -93,7 +97,9 @@ function ExecutionProgressBar({
           <span className="truncate font-medium text-slate-100">
             {row.category.name}
             {row.category.is_archived && (
-              <span className="ml-1.5 text-[10px] font-normal text-slate-500">(archived)</span>
+              <span className="ml-1.5 text-[10px] font-normal text-slate-500">
+                {t('common.archivedParen')}
+              </span>
             )}
           </span>
         </div>
@@ -104,7 +110,11 @@ function ExecutionProgressBar({
           <span
             className={`min-w-[46px] text-right font-semibold ${TRAFFIC_LIGHT_TEXT[row.trafficLight]}`}
           >
-            {row.percent !== null ? `${Math.round(row.percent)}%` : row.actual > 0 ? 'No plan' : '—'}
+            {row.percent !== null
+              ? `${Math.round(row.percent)}%`
+              : row.actual > 0
+                ? t('common.noPlan')
+                : '—'}
           </span>
         </div>
       </div>
@@ -135,6 +145,7 @@ function ExecutionProgressBar({
 export function WorkspaceHomePage() {
   const { user } = useAuth();
   const { isOnline, lastSyncedAt, pendingCount, lastError } = useSync();
+  const { t, locale, intlLocale } = useI18n();
   const baseCurrency = user?.base_currency ?? 'USD';
 
   const currentYM = useMemo(() => getCurrentYearMonth(), []);
@@ -145,6 +156,8 @@ export function WorkspaceHomePage() {
   const [expandedParents, setExpandedParents] = useState<Record<string, boolean>>({});
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+
+  const monthLabelsFull = useMemo(() => getMonthLabelsFull(locale), [locale]);
 
   const accounts = useLiveQuery(() => db.accounts.toArray(), [], []);
   const categories = useLiveQuery(() => db.categories.toArray(), [], []);
@@ -191,6 +204,7 @@ export function WorkspaceHomePage() {
       debtProfiles,
       exchangeRates,
       reconciliationCheckpoints,
+      locale,
     ],
   );
 
@@ -213,7 +227,7 @@ export function WorkspaceHomePage() {
   }
 
   function handleTabKeyDown(e: KeyboardEvent<HTMLDivElement>) {
-    const idx = EXECUTION_TABS.findIndex((t) => t.type === activeTab);
+    const idx = EXECUTION_TABS.findIndex((tab) => tab.type === activeTab);
     if (idx < 0) return;
     let nextIdx = -1;
     if (e.key === 'ArrowRight') nextIdx = (idx + 1) % EXECUTION_TABS.length;
@@ -236,9 +250,9 @@ export function WorkspaceHomePage() {
     setExportStatus(null);
     try {
       const { filename, totalRecords } = await exportWorkspaceToJsonFile(user, db);
-      setExportStatus(`Exported ${totalRecords} records to ${filename}`);
+      setExportStatus(t('dashboard.exportedStatus', { count: totalRecords, filename }));
     } catch (err) {
-      setExportStatus(`Export failed: ${getErrorMessage(err)}`);
+      setExportStatus(t('dashboard.exportFailed', { error: getErrorMessage(err) }));
     } finally {
       setExporting(false);
     }
@@ -252,6 +266,8 @@ export function WorkspaceHomePage() {
   const expensePct =
     kpis.expensePlanned > 0 ? Math.round((kpis.expenseActual / kpis.expensePlanned) * 100) : null;
 
+  const activeTabMeta = EXECUTION_TABS.find((tab) => tab.type === activeTab);
+
   return (
     <AppLayout>
       <div className="space-y-6">
@@ -259,27 +275,25 @@ export function WorkspaceHomePage() {
         <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-lg font-semibold text-slate-100">Dashboard</h2>
+              <h2 className="text-lg font-semibold text-slate-100">{t('dashboard.title')}</h2>
               <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
                 {metrics.periodLabel}
               </span>
             </div>
-            <p className="mt-1 text-xs text-slate-400">
-              100% client-side analytics computed locally from IndexedDB with frozen historical rates.
-            </p>
+            <p className="mt-1 text-xs text-slate-400">{t('dashboard.subtitle')}</p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <div
               role="group"
-              aria-label="Dashboard period mode"
+              aria-label={t('dashboard.periodModeAria')}
               className="inline-flex rounded-xl border border-slate-800 bg-slate-950/80 p-1 text-xs"
             >
               {(
                 [
-                  ['current_month', 'Current Month'],
-                  ['specific_month', 'Month'],
-                  ['ytd', 'YTD'],
+                  ['current_month', t('dashboard.currentMonth')],
+                  ['specific_month', t('dashboard.month')],
+                  ['ytd', t('dashboard.ytd')],
                 ] as Array<[DashboardPeriodMode, string]>
               ).map(([mode, label]) => (
                 <button
@@ -299,13 +313,13 @@ export function WorkspaceHomePage() {
 
             {periodMode === 'specific_month' && (
               <select
-                aria-label="Select month"
+                aria-label={t('dashboard.selectMonth')}
                 value={selectedMonth}
                 onChange={(e) => setSelectedMonth(Number(e.target.value))}
                 className="rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-slate-200 outline-none focus:border-emerald-500"
               >
-                {MONTH_LABELS_FULL.map((label, idx) => (
-                  <option key={label} value={idx + 1}>
+                {monthLabelsFull.map((label, idx) => (
+                  <option key={idx} value={idx + 1}>
                     {label}
                   </option>
                 ))}
@@ -314,7 +328,7 @@ export function WorkspaceHomePage() {
 
             {(periodMode === 'specific_month' || periodMode === 'ytd') && (
               <select
-                aria-label="Select year"
+                aria-label={t('dashboard.selectYear')}
                 value={selectedYear}
                 onChange={(e) => setSelectedYear(Number(e.target.value))}
                 className="rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 font-mono text-xs text-slate-200 outline-none focus:border-emerald-500"
@@ -334,7 +348,7 @@ export function WorkspaceHomePage() {
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-emerald-500/40 hover:text-emerald-300 disabled:opacity-50"
             >
               <Download className="h-3.5 w-3.5" />
-              {exporting ? 'Exporting…' : 'Export JSON'}
+              {exporting ? t('dashboard.exporting') : t('dashboard.exportJson')}
             </button>
           </div>
         </section>
@@ -353,34 +367,38 @@ export function WorkspaceHomePage() {
             <div className="flex items-center gap-2">
               <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
               <span>
-                Missing exchange rates to {baseCurrency} for:{' '}
-                <strong>{kpis.missingRateUnits.join(', ')}</strong>. Those accounts are excluded from Net Worth.
+                {t('dashboard.missingRatesPrefix', { base: baseCurrency })}{' '}
+                <strong>{kpis.missingRateUnits.join(', ')}</strong>.{' '}
+                {t('dashboard.missingRatesSuffix')}
               </span>
             </div>
             <Link
               to="/currencies"
               className="font-semibold text-amber-300 underline decoration-amber-400/50 underline-offset-2 hover:text-amber-200"
             >
-              Add rates
+              {t('dashboard.addRates')}
             </Link>
           </div>
         )}
 
         {/* Module 1: KPI Summary Cards */}
-        <section aria-label="Key financial metrics" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <section aria-label={t('dashboard.kpisAria')} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
-            <p className="text-xs text-slate-400">Total Net Worth</p>
+            <p className="text-xs text-slate-400">{t('dashboard.netWorth')}</p>
             <p className="mt-1.5 font-mono text-xl font-semibold text-slate-100">
               {formatAmount(kpis.netWorth, 2, baseCurrency)}
             </p>
             <p className="mt-1 text-[11px] text-slate-500">
-              Assets {formatAmount(kpis.totalAssets, 0)} · Debt {formatAmount(kpis.totalDebt, 0)}
+              {t('dashboard.assetsAndDebt', {
+                assets: formatAmount(kpis.totalAssets, 0),
+                debt: formatAmount(kpis.totalDebt, 0),
+              })}
             </p>
           </div>
 
           <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
             <div className="flex items-center justify-between">
-              <p className="text-xs text-slate-400">Income (Actual vs Plan)</p>
+              <p className="text-xs text-slate-400">{t('dashboard.incomeCard')}</p>
               {incomePct !== null && (
                 <span className="font-mono text-[11px] font-semibold text-emerald-300">
                   {incomePct}%
@@ -391,13 +409,13 @@ export function WorkspaceHomePage() {
               {formatAmount(kpis.incomeActual, 2, baseCurrency)}
             </p>
             <p className="mt-1 font-mono text-[11px] text-slate-500">
-              Plan: {formatAmount(kpis.incomePlanned, 2, baseCurrency)}
+              {t('dashboard.planValue', { value: formatAmount(kpis.incomePlanned, 2, baseCurrency) })}
             </p>
           </div>
 
           <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
             <div className="flex items-center justify-between">
-              <p className="text-xs text-slate-400">Expenses (Actual vs Plan)</p>
+              <p className="text-xs text-slate-400">{t('dashboard.expensesCard')}</p>
               {expensePct !== null && (
                 <span
                   className={`font-mono text-[11px] font-semibold ${
@@ -412,12 +430,12 @@ export function WorkspaceHomePage() {
               {formatAmount(kpis.expenseActual, 2, baseCurrency)}
             </p>
             <p className="mt-1 font-mono text-[11px] text-slate-500">
-              Plan: {formatAmount(kpis.expensePlanned, 2, baseCurrency)}
+              {t('dashboard.planValue', { value: formatAmount(kpis.expensePlanned, 2, baseCurrency) })}
             </p>
           </div>
 
           <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
-            <p className="text-xs text-slate-400">Net Balance / Savings</p>
+            <p className="text-xs text-slate-400">{t('dashboard.netBalanceCard')}</p>
             <p
               className={`mt-1.5 font-mono text-xl font-semibold ${
                 kpis.netBalanceActual >= 0 ? 'text-sky-300' : 'text-rose-300'
@@ -426,7 +444,7 @@ export function WorkspaceHomePage() {
               {formatAmount(kpis.netBalanceActual, 2, baseCurrency)}
             </p>
             <p className="mt-1 font-mono text-[11px] text-slate-500">
-              After alloc.:{' '}
+              {t('dashboard.afterAlloc')}{' '}
               <span
                 className={
                   kpis.cashflowAfterAllocationsActual >= 0 ? 'text-emerald-300' : 'text-amber-300'
@@ -434,7 +452,7 @@ export function WorkspaceHomePage() {
               >
                 {formatAmount(kpis.cashflowAfterAllocationsActual, 2, baseCurrency)}
               </span>{' '}
-              · Plan: {formatAmount(kpis.cashflowAfterAllocationsPlanned, 2)}
+              · {t('dashboard.planValue', { value: formatAmount(kpis.cashflowAfterAllocationsPlanned, 2) })}
             </p>
           </div>
         </section>
@@ -447,17 +465,22 @@ export function WorkspaceHomePage() {
           metrics.debtOverview.periodInterestPaid > 0 ||
           metrics.debtOverview.periodInsurancePaid > 0) && (
           <section
-            aria-label="Debt overview"
+            aria-label={t('dashboard.debtOverviewAria')}
             className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5"
           >
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Landmark className="h-4 w-4 text-amber-300" />
                 <div>
-                  <h3 className="text-sm font-semibold text-slate-100">Debt Overview</h3>
+                  <h3 className="text-sm font-semibold text-slate-100">
+                    {t('dashboard.debtOverview')}
+                  </h3>
                   <p className="text-[11px] text-slate-400">
-                    {metrics.debtOverview.activeCount} active · {metrics.debtOverview.plannedCount}{' '}
-                    planned · {metrics.debtOverview.settledCount} settled
+                    {t('dashboard.debtCounts', {
+                      active: metrics.debtOverview.activeCount,
+                      planned: metrics.debtOverview.plannedCount,
+                      settled: metrics.debtOverview.settledCount,
+                    })}
                   </p>
                 </div>
               </div>
@@ -465,7 +488,7 @@ export function WorkspaceHomePage() {
                 to="/debts"
                 className="inline-flex items-center gap-1 text-xs font-medium text-emerald-300 hover:text-emerald-200"
               >
-                Manage debts
+                {t('dashboard.manageDebts')}
                 <ArrowRight className="h-3.5 w-3.5" />
               </Link>
             </div>
@@ -473,7 +496,7 @@ export function WorkspaceHomePage() {
             <div className="grid gap-4 md:grid-cols-3">
               <div className="space-y-2 rounded-xl border border-slate-800/80 bg-slate-950/60 p-3.5">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-400">Repayment Progress</span>
+                  <span className="text-slate-400">{t('dashboard.repaymentProgress')}</span>
                   <span className="font-mono font-semibold text-emerald-300">
                     {Math.round(metrics.debtOverview.overallProgressPercent)}%
                   </span>
@@ -485,21 +508,25 @@ export function WorkspaceHomePage() {
                   />
                 </div>
                 <p className="font-mono text-[11px] text-slate-400">
-                  Paid {formatAmount(metrics.debtOverview.totalPrincipalPaid, 2, baseCurrency)} /{' '}
-                  {formatAmount(metrics.debtOverview.totalOriginalPrincipal, 2)}
+                  {t('dashboard.paidRatio', {
+                    paid: formatAmount(metrics.debtOverview.totalPrincipalPaid, 2, baseCurrency),
+                    total: formatAmount(metrics.debtOverview.totalOriginalPrincipal, 2),
+                  })}
                 </p>
               </div>
 
               <div className="space-y-1.5 rounded-xl border border-slate-800/80 bg-slate-950/60 p-3.5">
-                <p className="text-xs text-slate-400">Paid in {metrics.periodLabel}</p>
+                <p className="text-xs text-slate-400">
+                  {t('dashboard.paidInPeriod', { period: metrics.periodLabel })}
+                </p>
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-400">Principal</span>
+                  <span className="text-slate-400">{t('common.principal')}</span>
                   <span className="font-mono font-semibold text-sky-300">
                     {formatAmount(metrics.debtOverview.periodPrincipalPaid, 2, baseCurrency)}
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-400">Interest + Insurance</span>
+                  <span className="text-slate-400">{t('dashboard.interestPlusInsurance')}</span>
                   <span className="font-mono font-semibold text-rose-300">
                     {formatAmount(
                       metrics.debtOverview.periodInterestPaid +
@@ -512,16 +539,17 @@ export function WorkspaceHomePage() {
               </div>
 
               <div className="space-y-1.5 rounded-xl border border-slate-800/80 bg-slate-950/60 p-3.5">
-                <p className="text-xs text-slate-400">Next 30 Days</p>
+                <p className="text-xs text-slate-400">{t('dashboard.next30Days')}</p>
                 {metrics.debtOverview.upcomingPayments.length === 0 &&
                 metrics.debtOverview.upcomingDisbursements.length === 0 ? (
-                  <p className="text-[11px] text-slate-500">No upcoming payments or disbursements.</p>
+                  <p className="text-[11px] text-slate-500">{t('dashboard.noUpcomingDebt')}</p>
                 ) : (
                   <ul className="space-y-1 text-[11px]">
                     {metrics.debtOverview.upcomingPayments.slice(0, 2).map((ev) => (
                       <li key={`p-${ev.profileId}`} className="flex items-center justify-between gap-2">
                         <span className="truncate text-slate-200">
-                          Pay {ev.name} <span className="text-slate-500">({ev.date})</span>
+                          {t('dashboard.payItem', { name: ev.name })}{' '}
+                          <span className="text-slate-500">({ev.date})</span>
                         </span>
                         <span className="shrink-0 font-mono text-amber-300">
                           {ev.baseAmount !== null
@@ -533,7 +561,8 @@ export function WorkspaceHomePage() {
                     {metrics.debtOverview.upcomingDisbursements.slice(0, 2).map((ev) => (
                       <li key={`d-${ev.profileId}`} className="flex items-center justify-between gap-2">
                         <span className="truncate text-slate-200">
-                          Disburse {ev.name} <span className="text-slate-500">({ev.date})</span>
+                          {t('dashboard.disburseItem', { name: ev.name })}{' '}
+                          <span className="text-slate-500">({ev.date})</span>
                         </span>
                         <span className="shrink-0 font-mono text-sky-300">
                           +{ev.baseAmount !== null
@@ -553,26 +582,28 @@ export function WorkspaceHomePage() {
         <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="text-sm font-semibold text-slate-100">Category Execution Breakdown</h3>
+              <h3 className="text-sm font-semibold text-slate-100">
+                {t('dashboard.executionTitle')}
+              </h3>
               <p className="mt-0.5 text-xs text-slate-400">
-                Actual vs. Planned for {metrics.periodLabel}. Green &lt;80% / Yellow 80–100% / Red &gt;100% for expenses (inverted for goals &amp; income).
+                {t('dashboard.executionSubtitle', { period: metrics.periodLabel })}
               </p>
             </div>
             <Link
               to="/planning"
               className="inline-flex items-center gap-1 text-xs font-medium text-emerald-400 hover:text-emerald-300"
             >
-              Edit Annual Plan <ArrowRight className="h-3.5 w-3.5" />
+              {t('dashboard.editAnnualPlan')} <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </div>
 
           <div
             role="tablist"
-            aria-label="Category execution types"
+            aria-label={t('dashboard.executionTabsAria')}
             onKeyDown={handleTabKeyDown}
             className="flex gap-1 overflow-x-auto border-b border-slate-800 pb-0"
           >
-            {EXECUTION_TABS.map(({ type, label }) => {
+            {EXECUTION_TABS.map(({ type, labelKey }) => {
               const selected = activeTab === type;
               const summary = metrics.executionByType[type];
               return (
@@ -588,7 +619,7 @@ export function WorkspaceHomePage() {
                     selected ? 'text-emerald-300' : 'text-slate-400 hover:text-slate-100'
                   }`}
                 >
-                  <span>{label}</span>
+                  <span>{t(labelKey)}</span>
                   <span
                     className={`h-2 w-2 rounded-full ${TRAFFIC_LIGHT_BAR[summary.trafficLight]}`}
                     aria-hidden="true"
@@ -611,7 +642,7 @@ export function WorkspaceHomePage() {
           >
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-950/60 px-4 py-2.5 text-xs">
               <span className="font-medium text-slate-300">
-                Total {EXECUTION_TABS.find((t) => t.type === activeTab)?.label}
+                {t('dashboard.totalSection', { label: activeTabMeta ? t(activeTabMeta.labelKey) : '' })}
               </span>
               <div className="flex items-center gap-3 font-mono">
                 <span className="font-semibold text-slate-100">
@@ -626,7 +657,7 @@ export function WorkspaceHomePage() {
                   {activeExecution.percent !== null
                     ? `${Math.round(activeExecution.percent)}%`
                     : activeExecution.actual > 0
-                      ? 'No plan'
+                      ? t('common.noPlan')
                       : '—'}
                 </span>
               </div>
@@ -634,7 +665,7 @@ export function WorkspaceHomePage() {
 
             {activeExecution.rows.length === 0 ? (
               <p className="py-6 text-center text-xs text-slate-500">
-                No categories configured for this section yet.
+                {t('dashboard.noCategoriesSection')}
               </p>
             ) : (
               <div className="space-y-4">
@@ -667,10 +698,10 @@ export function WorkspaceHomePage() {
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 px-5 py-3.5">
             <div>
               <h3 className="text-sm font-semibold text-slate-100">
-                Accounts &amp; Reconciliation Health
+                {t('dashboard.accountsHealthTitle')}
               </h3>
               <p className="mt-0.5 text-xs text-slate-400">
-                Live balances in native units and {baseCurrency}, paired with last checkpoint status.
+                {t('dashboard.accountsHealthSubtitle', { base: baseCurrency })}
               </p>
             </div>
             <Link
@@ -678,15 +709,15 @@ export function WorkspaceHomePage() {
               className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/20"
             >
               <Scale className="h-3.5 w-3.5" />
-              Open Reconcile
+              {t('dashboard.openReconcile')}
             </Link>
           </div>
 
           {metrics.accountHealth.length === 0 ? (
             <div className="px-6 py-10 text-center text-xs text-slate-500">
-              No active accounts yet.{' '}
+              {t('dashboard.noActiveAccounts')}{' '}
               <Link to="/accounts" className="font-medium text-emerald-400 underline">
-                Create your first account
+                {t('dashboard.createFirstAccount')}
               </Link>
               .
             </div>
@@ -707,13 +738,15 @@ export function WorkspaceHomePage() {
                           {item.account.name}
                         </span>
                         <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-slate-400">
-                          {item.account.type}
+                          {getAccountTypeLabel(item.account.type, locale)}
                         </span>
                         <HealthBadge status={item.health.status} label={item.health.label} />
                       </div>
                       {item.lastCheckpoint && (
                         <p className="mt-0.5 font-mono text-[11px] text-slate-500">
-                          Last checkpoint: {item.lastCheckpoint.reconciled_at.slice(0, 10)}
+                          {t('dashboard.lastCheckpoint', {
+                            date: item.lastCheckpoint.reconciled_at.slice(0, 10),
+                          })}
                         </p>
                       )}
                     </div>
@@ -730,7 +763,7 @@ export function WorkspaceHomePage() {
                         {!isSameCurrency && (
                           <p className="font-mono text-[11px] text-slate-400">
                             {item.missingRate || item.baseBalance === null
-                              ? 'Missing rate'
+                              ? t('common.missingRate')
                               : `≈ ${formatAmount(item.baseBalance, 2, baseCurrency)}`}
                           </p>
                         )}
@@ -739,7 +772,7 @@ export function WorkspaceHomePage() {
                         to={`/reconcile?account=${encodeURIComponent(item.account.id)}`}
                         className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-emerald-500/40 hover:text-emerald-300"
                       >
-                        Reconcile
+                        {t('dashboard.reconcileBtn')}
                       </Link>
                     </div>
                   </li>
@@ -754,30 +787,36 @@ export function WorkspaceHomePage() {
           <div className="flex flex-wrap items-center gap-4">
             <span className="inline-flex items-center gap-1.5 font-medium text-slate-300">
               <Database className="h-3.5 w-3.5 text-emerald-400" />
-              IndexedDB Sync
+              {t('dashboard.syncFooterTitle')}
             </span>
             <span className="inline-flex items-center gap-1.5">
               {isOnline ? (
                 <>
-                  <Wifi className="h-3.5 w-3.5 text-emerald-400" /> Online
+                  <Wifi className="h-3.5 w-3.5 text-emerald-400" /> {t('sync.online')}
                 </>
               ) : (
                 <>
-                  <WifiOff className="h-3.5 w-3.5 text-amber-400" /> Offline
+                  <WifiOff className="h-3.5 w-3.5 text-amber-400" /> {t('sync.offline')}
                 </>
               )}
             </span>
-            <span>Outbox: {pendingCount} queued</span>
+            <span>{t('dashboard.outboxQueued', { count: pendingCount })}</span>
             <span>
-              Last sync: {lastSyncedAt ? new Date(lastSyncedAt).toLocaleString() : 'Never'}
+              {t('dashboard.lastSync', {
+                value: lastSyncedAt
+                  ? new Date(lastSyncedAt).toLocaleString(intlLocale)
+                  : t('common.never'),
+              })}
             </span>
           </div>
           <span className="inline-flex items-center gap-1.5 text-emerald-300/90">
             <ShieldCheck className="h-3.5 w-3.5" />
-            Auto-wipe on logout
+            {t('dashboard.autoWipe')}
           </span>
           {lastError && (
-            <p className="w-full text-[11px] text-rose-300">Last sync error: {lastError}</p>
+            <p className="w-full text-[11px] text-rose-300">
+              {t('dashboard.lastSyncError', { error: lastError })}
+            </p>
           )}
         </section>
       </div>

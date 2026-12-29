@@ -17,7 +17,8 @@ import { useAuth } from '../auth/AuthContext';
 import { AppLayout } from '../components/AppLayout';
 import { db } from '../db/database';
 import { saveLocalRecord, saveLocalRecordsBatch, softDeleteLocalRecord } from '../db/mutations';
-import { MONTH_LABELS_FULL } from '../domain/annualPlan';
+import { getMonthLabelFull } from '../domain/annualPlan';
+import { getAccountTypeLabel, getCategoryTypeLabel } from '../domain/currencies';
 import { formatAmount, normalizeDecimalString, validateDecimalInput } from '../domain/decimal';
 import {
   buildRecurringConfirmationBatch,
@@ -31,6 +32,8 @@ import {
   getGoalCategoryTypeForAccount,
   isDualUnitTransfer,
 } from '../domain/transactions';
+import type { TranslationKey } from '../i18n';
+import { useI18n } from '../i18n/I18nContext';
 import type { CategoryType, RecurringTemplate, RecurringType } from '../types/domain';
 
 interface DraftOverride {
@@ -53,6 +56,7 @@ interface TemplateFormState {
 
 export function RecurringPage() {
   const { user } = useAuth();
+  const { t, locale } = useI18n();
   const baseCurrency = user?.base_currency ?? 'USD';
 
   const [selectedYM, setSelectedYM] = useState(getCurrentYearMonth);
@@ -92,12 +96,12 @@ export function RecurringPage() {
     [],
   );
   const templates = useLiveQuery(
-    () => db.recurringTemplates.filter((t) => t.deleted_at === null).toArray(),
+    () => db.recurringTemplates.filter((r) => r.deleted_at === null).toArray(),
     [],
     [],
   );
   const transactions = useLiveQuery(
-    () => db.transactions.filter((t) => t.deleted_at === null).toArray(),
+    () => db.transactions.filter((tx) => tx.deleted_at === null).toArray(),
     [],
     [],
   );
@@ -119,7 +123,7 @@ export function RecurringPage() {
   );
 
   const activeTemplates = useMemo(
-    () => sortedTemplates.filter((t) => t.is_active),
+    () => sortedTemplates.filter((tpl) => tpl.is_active),
     [sortedTemplates],
   );
 
@@ -175,6 +179,8 @@ export function RecurringPage() {
     });
   }
 
+  const selectedMonthName = getMonthLabelFull(selectedYM.month, locale);
+
   async function handleConfirmBatch() {
     if (!user) return;
     const selectedItems = activeTemplates
@@ -211,7 +217,16 @@ export function RecurringPage() {
       await saveLocalRecordsBatch('transactions', result.transactions);
       setNotice({
         kind: 'info',
-        text: `Confirmed ${result.transactions.length} recurring ${result.transactions.length === 1 ? 'transaction' : 'transactions'} for ${MONTH_LABELS_FULL[selectedYM.month - 1]} ${selectedYM.year}.`,
+        text: t(
+          result.transactions.length === 1
+            ? 'recurring.noticeConfirmedOne'
+            : 'recurring.noticeConfirmedMany',
+          {
+            count: result.transactions.length,
+            month: selectedMonthName,
+            year: selectedYM.year,
+          },
+        ),
       });
     } finally {
       setConfirming(false);
@@ -263,7 +278,7 @@ export function RecurringPage() {
     if (!formCategoryTypeNeeded) return [];
     const includeArchived = editingTemplate?.category_id ? [editingTemplate.category_id] : [];
     return buildCategorySelectOptions(categories, formCategoryTypeNeeded, includeArchived);
-  }, [categories, formCategoryTypeNeeded, editingTemplate?.category_id]);
+  }, [categories, formCategoryTypeNeeded, editingTemplate?.category_id, locale]);
 
   async function handleSaveTemplate(e: FormEvent) {
     e.preventDefault();
@@ -272,12 +287,12 @@ export function RecurringPage() {
 
     const name = form.name.trim();
     if (!name) {
-      setFormError('Template name is required.');
+      setFormError(t('recurring.errNameRequired'));
       return;
     }
     const fromAcc = accountById.get(form.accountId);
     if (!fromAcc) {
-      setFormError('Select a valid account.');
+      setFormError(t('recurring.errSelectAccount'));
       return;
     }
 
@@ -286,7 +301,7 @@ export function RecurringPage() {
       allowZero: false,
     });
     if (amtErr) {
-      setFormError(`Default amount: ${amtErr}`);
+      setFormError(t('recurring.errDefaultAmount', { error: amtErr }));
       return;
     }
     const normalizedAmount = normalizeDecimalString(form.defaultAmount, fromAcc.precision);
@@ -296,14 +311,18 @@ export function RecurringPage() {
 
     if (form.type === 'transfer') {
       if (!form.toAccountId || form.toAccountId === form.accountId) {
-        setFormError('Select a different destination account.');
+        setFormError(t('recurring.errDifferentDest'));
         return;
       }
       toAccountId = form.toAccountId;
       categoryId = formGoalType && form.categoryId ? form.categoryId : null;
     } else {
       if (!form.categoryId) {
-        setFormError(`Select a ${form.type} category.`);
+        setFormError(
+          t('recurring.errSelectCategory', {
+            type: getCategoryTypeLabel(form.type, locale).toLowerCase(),
+          }),
+        );
         return;
       }
       categoryId = form.categoryId;
@@ -346,9 +365,7 @@ export function RecurringPage() {
       await saveLocalRecord('recurringTemplates', record);
       setNotice({
         kind: 'info',
-        text: editingTemplate
-          ? `Updated recurring template "${name}".`
-          : `Created recurring template "${name}".`,
+        text: t(editingTemplate ? 'recurring.noticeUpdated' : 'recurring.noticeCreated', { name }),
       });
       setModalOpen(false);
     } finally {
@@ -361,10 +378,8 @@ export function RecurringPage() {
       <div className="space-y-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h2 className="text-lg font-semibold text-slate-100">Recurring Transactions</h2>
-            <p className="mt-0.5 text-xs text-slate-400">
-              Define repeating bills, salaries, and savings transfers, then confirm them in one batch each month.
-            </p>
+            <h2 className="text-lg font-semibold text-slate-100">{t('recurring.title')}</h2>
+            <p className="mt-0.5 text-xs text-slate-400">{t('recurring.subtitle')}</p>
           </div>
           <button
             type="button"
@@ -372,7 +387,7 @@ export function RecurringPage() {
             className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400"
           >
             <Plus className="h-3.5 w-3.5" />
-            New Template
+            {t('recurring.newTemplate')}
           </button>
         </div>
 
@@ -388,7 +403,7 @@ export function RecurringPage() {
             <button
               type="button"
               onClick={() => setNotice(null)}
-              aria-label="Dismiss"
+              aria-label={t('common.dismiss')}
               className="opacity-70 hover:opacity-100"
             >
               <X className="h-3.5 w-3.5" />
@@ -404,25 +419,25 @@ export function RecurringPage() {
                 <button
                   type="button"
                   onClick={() => shiftMonth(-1)}
-                  aria-label="Previous month"
+                  aria-label={t('common.previousMonth')}
                   className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
                 >
                   <ChevronLeft className="h-4 w-4" />
                 </button>
                 <span className="min-w-[130px] px-2 text-center text-xs font-semibold text-slate-100">
-                  {MONTH_LABELS_FULL[selectedYM.month - 1]} {selectedYM.year}
+                  {selectedMonthName} {selectedYM.year}
                 </span>
                 <button
                   type="button"
                   onClick={() => shiftMonth(1)}
-                  aria-label="Next month"
+                  aria-label={t('common.nextMonth')}
                   className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
                 >
                   <ChevronRight className="h-4 w-4" />
                 </button>
               </div>
               <span className="hidden text-xs text-slate-400 sm:inline">
-                Tweak amounts if needed before confirming the batch.
+                {t('recurring.tweakHint')}
               </span>
             </div>
 
@@ -433,13 +448,15 @@ export function RecurringPage() {
               className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50"
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
-              {confirming ? 'Confirming...' : `Confirm Selected (${pendingSelectedCount})`}
+              {confirming
+                ? t('common.confirming')
+                : t('recurring.confirmSelected', { count: pendingSelectedCount })}
             </button>
           </div>
 
           {activeTemplates.length === 0 ? (
             <div className="py-10 text-center text-xs text-slate-500">
-              No active recurring templates yet. Create one to enable one-click monthly confirmation.
+              {t('recurring.emptyActive')}
             </div>
           ) : (
             <ul className="divide-y divide-slate-800/70">
@@ -473,7 +490,7 @@ export function RecurringPage() {
                             [tpl.id]: { ...draft, selected: e.target.checked },
                           }))
                         }
-                        aria-label={`Select ${tpl.name}`}
+                        aria-label={t('recurring.selectAria', { name: tpl.name })}
                         className="mt-1 h-4 w-4 accent-emerald-500"
                       />
                       <div className="min-w-0">
@@ -482,16 +499,16 @@ export function RecurringPage() {
                           {confirmedTx ? (
                             <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
                               <CheckCircle2 className="h-3 w-3" />
-                              Confirmed
+                              {t('recurring.confirmed')}
                             </span>
                           ) : (
                             <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-300">
-                              Pending
+                              {t('recurring.pending')}
                             </span>
                           )}
                         </div>
                         <p className="mt-0.5 text-xs text-slate-400">
-                          {fromAcc?.name ?? 'Account'}
+                          {fromAcc?.name ?? t('common.account')}
                           {tpl.type === 'transfer' && toAcc ? ` → ${toAcc.name}` : ''}
                           {tpl.category_id
                             ? ` · ${formatCategoryPath(tpl.category_id, categories)}`
@@ -517,7 +534,7 @@ export function RecurringPage() {
                       <div className="flex flex-wrap items-center gap-2">
                         <input
                           type="date"
-                          aria-label={`${tpl.name} date`}
+                          aria-label={t('recurring.dateAria', { name: tpl.name })}
                           value={draft.date}
                           onChange={(e) =>
                             setDrafts((prev) => ({
@@ -531,7 +548,7 @@ export function RecurringPage() {
                           <input
                             type="text"
                             inputMode="decimal"
-                            aria-label={`${tpl.name} amount`}
+                            aria-label={t('recurring.amountAria', { name: tpl.name })}
                             value={draft.amount}
                             onChange={(e) =>
                               setDrafts((prev) => ({
@@ -550,8 +567,10 @@ export function RecurringPage() {
                             <input
                               type="text"
                               inputMode="decimal"
-                              placeholder={`Received ${toAcc.currency_unit.toUpperCase()}`}
-                              aria-label={`${tpl.name} amount received`}
+                              placeholder={t('recurring.receivedPlaceholder', {
+                                unit: toAcc.currency_unit.toUpperCase(),
+                              })}
+                              aria-label={t('recurring.receivedAria', { name: tpl.name })}
                               value={draft.toAmount}
                               onChange={(e) =>
                                 setDrafts((prev) => ({
@@ -580,14 +599,12 @@ export function RecurringPage() {
           <div className="mb-3 flex items-center gap-2">
             <Repeat className="h-4 w-4 text-violet-400" />
             <h3 className="text-sm font-semibold text-slate-100">
-              All Templates ({sortedTemplates.length})
+              {t('recurring.allTemplates', { count: sortedTemplates.length })}
             </h3>
           </div>
 
           {sortedTemplates.length === 0 ? (
-            <p className="text-xs text-slate-500">
-              Templates let you save items like salary, rent, utilities, internet, or loan installments.
-            </p>
+            <p className="text-xs text-slate-500">{t('recurring.emptyCatalog')}</p>
           ) : (
             <ul className="divide-y divide-slate-800/70">
               {sortedTemplates.map((tpl) => {
@@ -604,14 +621,14 @@ export function RecurringPage() {
                       <div className="flex items-center gap-2">
                         <span className="text-sm font-medium text-slate-100">{tpl.name}</span>
                         <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] uppercase text-slate-400">
-                          {tpl.type}
+                          {t(`txType.${tpl.type}` as TranslationKey)}
                         </span>
                         <span className="text-[11px] text-slate-500">
-                          Day {tpl.day_of_month}
+                          {t('recurring.dayOfMonthLabel', { day: tpl.day_of_month })}
                         </span>
                       </div>
                       <p className="mt-0.5 text-xs text-slate-400">
-                        {fromAcc?.name ?? 'Account'}
+                        {fromAcc?.name ?? t('common.account')}
                         {tpl.type === 'transfer' && toAcc ? ` → ${toAcc.name}` : ''}
                         {tpl.category_id
                           ? ` · ${formatCategoryPath(tpl.category_id, categories)}`
@@ -635,7 +652,7 @@ export function RecurringPage() {
                             is_active: !tpl.is_active,
                           })
                         }
-                        title={tpl.is_active ? 'Pause template' : 'Resume template'}
+                        title={tpl.is_active ? t('recurring.pauseTitle') : t('recurring.resumeTitle')}
                         className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
                       >
                         {tpl.is_active ? (
@@ -647,7 +664,7 @@ export function RecurringPage() {
                       <button
                         type="button"
                         onClick={() => openEditModal(tpl)}
-                        aria-label={`Edit ${tpl.name}`}
+                        aria-label={t('common.editItem', { name: tpl.name })}
                         className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
                       >
                         <Pencil className="h-3.5 w-3.5" />
@@ -655,7 +672,7 @@ export function RecurringPage() {
                       <button
                         type="button"
                         onClick={() => void softDeleteLocalRecord('recurringTemplates', tpl.id)}
-                        aria-label={`Delete ${tpl.name}`}
+                        aria-label={t('common.deleteItem', { name: tpl.name })}
                         className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-rose-300"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -680,12 +697,12 @@ export function RecurringPage() {
         <form onSubmit={handleSaveTemplate} className="space-y-4 p-5">
           <div className="flex items-center justify-between">
             <h1 id="tpl-modal-title" className="text-base font-semibold text-slate-100">
-              {editingTemplate ? 'Edit Recurring Template' : 'New Recurring Template'}
+              {editingTemplate ? t('recurring.editModalTitle') : t('recurring.newModalTitle')}
             </h1>
             <button
               type="button"
               onClick={() => setModalOpen(false)}
-              aria-label="Close"
+              aria-label={t('common.close')}
               className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
             >
               <X className="h-4 w-4" />
@@ -701,7 +718,7 @@ export function RecurringPage() {
 
           <div>
             <label htmlFor="tpl-name" className="mb-1 block text-xs font-medium text-slate-300">
-              Name
+              {t('recurring.nameLabel')}
             </label>
             <input
               id="tpl-name"
@@ -710,7 +727,7 @@ export function RecurringPage() {
               required
               value={form.name}
               onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
-              placeholder="e.g. Monthly Salary, Apartment Rent, Internet"
+              placeholder={t('recurring.namePlaceholder')}
               className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
             />
           </div>
@@ -718,7 +735,7 @@ export function RecurringPage() {
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label htmlFor="tpl-type" className="mb-1 block text-xs font-medium text-slate-300">
-                Type
+                {t('common.type')}
               </label>
               <select
                 id="tpl-type"
@@ -732,14 +749,14 @@ export function RecurringPage() {
                 }
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
               >
-                <option value="expense">Expense</option>
-                <option value="income">Income</option>
-                <option value="transfer">Transfer</option>
+                <option value="expense">{t('txType.expense')}</option>
+                <option value="income">{t('txType.income')}</option>
+                <option value="transfer">{t('txType.transfer')}</option>
               </select>
             </div>
             <div>
               <label htmlFor="tpl-day" className="mb-1 block text-xs font-medium text-slate-300">
-                Day of Month (1–31)
+                {t('recurring.dayInputLabel')}
               </label>
               <input
                 id="tpl-day"
@@ -759,7 +776,7 @@ export function RecurringPage() {
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label htmlFor="tpl-amount" className="mb-1 block text-xs font-medium text-slate-300">
-                Default Amount{' '}
+                {t('recurring.defaultAmountLabel')}{' '}
                 {formFromAcc ? `(${formFromAcc.currency_unit.toUpperCase()})` : ''}
               </label>
               <input
@@ -775,7 +792,7 @@ export function RecurringPage() {
             </div>
             <div>
               <label htmlFor="tpl-account" className="mb-1 block text-xs font-medium text-slate-300">
-                {form.type === 'transfer' ? 'From Account' : 'Account'}
+                {form.type === 'transfer' ? t('recurring.fromAccount') : t('common.account')}
               </label>
               <select
                 id="tpl-account"
@@ -795,7 +812,7 @@ export function RecurringPage() {
           {form.type === 'transfer' && (
             <div>
               <label htmlFor="tpl-to-account" className="mb-1 block text-xs font-medium text-slate-300">
-                To Account
+                {t('recurring.toAccount')}
               </label>
               <select
                 id="tpl-to-account"
@@ -807,7 +824,7 @@ export function RecurringPage() {
                   .filter((a) => a.id !== form.accountId)
                   .map((acc) => (
                     <option key={acc.id} value={acc.id}>
-                      {acc.name} ({acc.currency_unit.toUpperCase()} · {acc.type})
+                      {acc.name} ({acc.currency_unit.toUpperCase()} · {getAccountTypeLabel(acc.type, locale)})
                     </option>
                   ))}
               </select>
@@ -818,8 +835,10 @@ export function RecurringPage() {
             <div>
               <label htmlFor="tpl-cat" className="mb-1 block text-xs font-medium text-slate-300">
                 {form.type === 'transfer'
-                  ? `Goal Category (optional · ${formCategoryTypeNeeded})`
-                  : 'Category'}
+                  ? t('recurring.goalCategoryLabel', {
+                      type: getCategoryTypeLabel(formCategoryTypeNeeded, locale),
+                    })
+                  : t('common.category')}
               </label>
               <select
                 id="tpl-cat"
@@ -829,7 +848,9 @@ export function RecurringPage() {
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
               >
                 <option value="">
-                  {form.type === 'transfer' ? 'No goal link' : 'Select category...'}
+                  {form.type === 'transfer'
+                    ? t('recurring.noGoalLink')
+                    : t('recurring.selectCategory')}
                 </option>
                 {formCategoryOptions.map((opt) => (
                   <option key={opt.id} value={opt.id}>
@@ -842,7 +863,7 @@ export function RecurringPage() {
 
           <div>
             <label htmlFor="tpl-note" className="mb-1 block text-xs font-medium text-slate-300">
-              Note <span className="text-slate-500">(optional)</span>
+              {t('common.note')} <span className="text-slate-500">({t('common.optional')})</span>
             </label>
             <input
               id="tpl-note"
@@ -859,14 +880,18 @@ export function RecurringPage() {
               onClick={() => setModalOpen(false)}
               className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
             >
-              Cancel
+              {t('common.cancel')}
             </button>
             <button
               type="submit"
               disabled={saving}
               className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-60"
             >
-              {saving ? 'Saving...' : editingTemplate ? 'Save Changes' : 'Create Template'}
+              {saving
+                ? t('common.saving')
+                : editingTemplate
+                  ? t('common.saveChanges')
+                  : t('recurring.createTemplate')}
             </button>
           </div>
         </form>

@@ -1,9 +1,11 @@
 import { useEffect } from 'react';
 import { Plus } from 'lucide-react';
+import { useI18n } from '../i18n/I18nContext';
 import { useQuickAdd } from './QuickAddContext';
 
 export function QuickAddFab() {
   const { openCreate, isOpen } = useQuickAdd();
+  const { t } = useI18n();
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
@@ -16,12 +18,14 @@ export function QuickAddFab() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [openCreate, isOpen]);
 
+  const label = t('quickAdd.fabAria');
+
   return (
     <button
       type="button"
       onClick={() => openCreate({ defaultType: 'expense' })}
-      aria-label="Quick add transaction (Alt+N)"
-      title="Quick add transaction (Alt+N)"
+      aria-label={label}
+      title={label}
       style={{
         right: 'max(1.25rem, env(safe-area-inset-right, 0px))',
         bottom: 'max(1.25rem, env(safe-area-inset-bottom, 0px))',

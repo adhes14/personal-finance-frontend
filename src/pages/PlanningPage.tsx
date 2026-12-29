@@ -26,11 +26,11 @@ import {
   buildMonthOverrideRecord,
   computeAnnualGridSummaries,
   computePlannedSavingsProjection,
-  MONTH_LABELS_FULL,
-  MONTH_LABELS_SHORT,
+  getMonthLabelsFull,
+  getMonthLabelsShort,
   type AnnualCategoryRow,
 } from '../domain/annualPlan';
-import { CATEGORY_TYPE_META } from '../domain/currencies';
+import { CATEGORY_TYPE_META, getCategoryTypeLabel } from '../domain/currencies';
 import type { TrafficLight } from '../domain/dashboard';
 import { computePlannedDisbursementsByMonth } from '../domain/debts';
 import { formatAmount, validateDecimalInput } from '../domain/decimal';
@@ -44,6 +44,8 @@ import {
   indexMonthlyClosesForYear,
 } from '../domain/monthlyClose';
 import { getTransactionBaseAmount, toDateInputValue } from '../domain/transactions';
+import { getIntlLocale } from '../i18n';
+import { useI18n } from '../i18n/I18nContext';
 import type { Category, CategoryType, Transaction } from '../types/domain';
 
 type TypeFilter = 'all' | CategoryType;
@@ -79,7 +81,7 @@ interface DrilldownState {
 
 function formatCompactGridNumber(value: number): string {
   if (!Number.isFinite(value) || Math.abs(value) < 0.005) return '—';
-  return new Intl.NumberFormat('en-US', {
+  return new Intl.NumberFormat(getIntlLocale(), {
     minimumFractionDigits: value % 1 === 0 ? 0 : 2,
     maximumFractionDigits: 2,
   }).format(value);
@@ -88,7 +90,7 @@ function formatCompactGridNumber(value: number): string {
 function formatSignedCompact(value: number): string {
   if (!Number.isFinite(value) || Math.abs(value) < 0.005) return '0';
   const sign = value > 0 ? '+' : '−';
-  return `${sign}${new Intl.NumberFormat('en-US', {
+  return `${sign}${new Intl.NumberFormat(getIntlLocale(), {
     minimumFractionDigits: Math.abs(value) % 1 === 0 ? 0 : 1,
     maximumFractionDigits: 1,
   }).format(Math.abs(value))}`;
@@ -122,7 +124,10 @@ function trafficBgClass(light: TrafficLight): string {
 
 export function PlanningPage() {
   const { user } = useAuth();
+  const { t, locale } = useI18n();
   const baseCurrency = user?.base_currency ?? 'USD';
+  const monthLabelsFull = useMemo(() => getMonthLabelsFull(locale), [locale]);
+  const monthLabelsShort = useMemo(() => getMonthLabelsShort(locale), [locale]);
 
   const currentDate = new Date();
   const currentYear = currentDate.getFullYear();
@@ -305,8 +310,16 @@ export function PlanningPage() {
       setNotice({
         kind: 'info',
         text: overrideFlag
-          ? `Set ${MONTH_LABELS_FULL[editingCell.month - 1]} ${year} override for "${editingCell.category.name}".`
-          : `Reset ${MONTH_LABELS_FULL[editingCell.month - 1]} ${year} for "${editingCell.category.name}" to default.`,
+          ? t('planning.noticeOverrideSet', {
+              month: monthLabelsFull[editingCell.month - 1],
+              year,
+              name: editingCell.category.name,
+            })
+          : t('planning.noticeOverrideReset', {
+              month: monthLabelsFull[editingCell.month - 1],
+              year,
+              name: editingCell.category.name,
+            }),
       });
       setEditingCell(null);
     } finally {
@@ -352,7 +365,16 @@ export function PlanningPage() {
       await saveLocalRecordsBatch('annualPlans', batch);
       setNotice({
         kind: 'info',
-        text: `Applied monthly default (${formatAmount(raw, 2, baseCurrency)}) across ${batch.length} ${batch.length === 1 ? 'month' : 'months'} for "${defaultModal.category.name}".`,
+        text: t(
+          batch.length === 1
+            ? 'planning.noticeDefaultAppliedOne'
+            : 'planning.noticeDefaultAppliedMany',
+          {
+            amount: formatAmount(raw, 2, baseCurrency),
+            count: batch.length,
+            name: defaultModal.category.name,
+          },
+        ),
       });
       setDefaultModal(null);
     } finally {
@@ -372,7 +394,10 @@ export function PlanningPage() {
     if (batch.length === 0) {
       setNotice({
         kind: 'warning',
-        text: `Nothing new to copy from ${year - 1} (either empty or ${year} cells already exist).`,
+        text: t('planning.noticeNothingToCopy', {
+          prevYear: year - 1,
+          year,
+        }),
       });
       return;
     }
@@ -381,7 +406,11 @@ export function PlanningPage() {
       await saveLocalRecordsBatch('annualPlans', batch);
       setNotice({
         kind: 'info',
-        text: `Copied ${batch.length} planned monthly entries from ${year - 1} into ${year}.`,
+        text: t('planning.noticeCopied', {
+          count: batch.length,
+          prevYear: year - 1,
+          year,
+        }),
       });
     } finally {
       setSaving(false);
@@ -401,7 +430,10 @@ export function PlanningPage() {
     if (batch.length === 0) {
       setNotice({
         kind: 'info',
-        text: `"${defaultModal.category.name}" is already cleared to 0 for ${year}.`,
+        text: t('planning.noticeAlreadyZero', {
+          name: defaultModal.category.name,
+          year,
+        }),
       });
       setDefaultModal(null);
       return;
@@ -412,7 +444,11 @@ export function PlanningPage() {
       await saveLocalRecordsBatch('annualPlans', batch);
       setNotice({
         kind: 'info',
-        text: `Reset "${defaultModal.category.name}" (${year}) to 0 and cleared all overrides (${batch.length} months updated).`,
+        text: t('planning.noticeResetZero', {
+          name: defaultModal.category.name,
+          year,
+          count: batch.length,
+        }),
       });
       setDefaultModal(null);
     } finally {
@@ -448,7 +484,7 @@ export function PlanningPage() {
           <span className="block truncate max-w-[180px]" title={row.category.name}>
             {isSubcategory ? `↳ ${row.category.name}` : row.category.name}
             {row.category.is_archived && (
-              <span className="ml-1 text-[9px] text-slate-500">(archived)</span>
+              <span className="ml-1 text-[9px] text-slate-500">{t('common.archivedParen')}</span>
             )}
           </span>
         </th>
@@ -464,7 +500,7 @@ export function PlanningPage() {
           const light = row.trafficLightMonths[idx];
           const txCount = row.txsByMonth.get(idx + 1)?.length ?? 0;
           const hasAny = planned > 0 || actual > 0 || txCount > 0;
-          const tooltip = `${row.category.name} · ${MONTH_LABELS_FULL[idx]} ${year}\nPlan: ${formatAmount(planned, 2, baseCurrency)}\nActual: ${formatAmount(actual, 2, baseCurrency)}\nDiff: ${formatSignedCompact(variance)}${pct !== null ? ` (${pct.toFixed(0)}%)` : ''}${txCount > 0 ? `\nClick to inspect ${txCount} tx(s)` : ''}`;
+          const tooltip = `${row.category.name} · ${monthLabelsFull[idx]} ${year}\n${t('common.plan')}: ${formatAmount(planned, 2, baseCurrency)}\n${t('common.actual')}: ${formatAmount(actual, 2, baseCurrency)}\n${t('common.diff')}: ${formatSignedCompact(variance)}${pct !== null ? ` (${pct.toFixed(0)}%)` : ''}${txCount > 0 ? `\n${t('planning.tooltipInspect', { count: txCount })}` : ''}`;
 
           return (
             <td
@@ -529,11 +565,15 @@ export function PlanningPage() {
           <button
             type="button"
             onClick={() => openDefaultModal(row)}
-            title="Set recurring monthly default for all 12 months"
+            title={t('planning.setDefaultTitle')}
             className="inline-flex items-center gap-1 rounded-md border border-slate-800 bg-slate-900/80 px-2 py-1 font-mono text-[11px] text-slate-300 transition hover:border-emerald-500/40 hover:text-emerald-300"
           >
             <SlidersHorizontal className="h-3 w-3 text-slate-500" />
-            <span>{row.monthlyDefault !== null ? formatCompactGridNumber(row.monthlyDefault) : 'Set'}</span>
+            <span>
+              {row.monthlyDefault !== null
+                ? formatCompactGridNumber(row.monthlyDefault)
+                : t('planning.setBtn')}
+            </span>
           </button>
         </td>
 
@@ -556,7 +596,10 @@ export function PlanningPage() {
                     type="text"
                     inputMode="decimal"
                     autoFocus
-                    aria-label={`${row.category.name} ${MONTH_LABELS_FULL[idx]} amount`}
+                    aria-label={t('planning.cellAria', {
+                      category: row.category.name,
+                      month: monthLabelsFull[idx],
+                    })}
                     value={editingCell.value}
                     onChange={(e) =>
                       setEditingCell((prev) => (prev ? { ...prev, value: e.target.value } : null))
@@ -579,7 +622,9 @@ export function PlanningPage() {
                       onClick={() =>
                         void commitCellEdit(false, String(editingCell.monthlyDefault ?? 0))
                       }
-                      title={`Reset to default (${editingCell.monthlyDefault})`}
+                      title={t('planning.resetToDefaultTitle', {
+                        value: editingCell.monthlyDefault,
+                      })}
                       className="rounded p-0.5 text-amber-400 hover:bg-amber-500/15"
                     >
                       <RotateCcw className="h-3 w-3" />
@@ -592,8 +637,8 @@ export function PlanningPage() {
                   onClick={() => startEditCell(row, idx)}
                   title={
                     isOverride
-                      ? `Monthly override (${MONTH_LABELS_FULL[idx]}) — click to edit`
-                      : `Click to override ${MONTH_LABELS_FULL[idx]}`
+                      ? t('planning.overrideTitle', { month: monthLabelsFull[idx] })
+                      : t('planning.clickOverrideTitle', { month: monthLabelsFull[idx] })
                   }
                   className={`inline-flex w-full items-center justify-end gap-1 rounded px-1.5 py-1 transition hover:bg-slate-800/80 ${
                     val > 0 ? 'text-slate-200' : 'text-slate-600'
@@ -602,7 +647,7 @@ export function PlanningPage() {
                   {isOverride && (
                     <span
                       className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400"
-                      aria-label="override"
+                      aria-label={t('planning.overrideAria')}
                     />
                   )}
                   <span>{formatCompactGridNumber(val)}</span>
@@ -629,17 +674,17 @@ export function PlanningPage() {
           <div>
             <h2 className="text-lg font-semibold text-slate-100">
               {viewMode === 'plan'
-                ? 'Annual Planning'
+                ? t('planning.titlePlan')
                 : viewMode === 'execution'
-                  ? 'Annual Execution'
-                  : 'Plan vs Execution'}
+                  ? t('planning.titleExecution')
+                  : t('planning.titleComparison')}
             </h2>
             <p className="mt-0.5 text-xs text-slate-400">
               {viewMode === 'plan'
-                ? `Plan 12 months in ${baseCurrency}. Set a recurring monthly default or click any cell for a monthly override.`
+                ? t('planning.subtitlePlan', { base: baseCurrency })
                 : viewMode === 'execution'
-                  ? `Realized 12-month execution in ${baseCurrency}. Click any cell to inspect its transactions.`
-                  : `Compare Actual vs Planned across 12 months in ${baseCurrency}. Click any cell to drill into transactions.`}
+                  ? t('planning.subtitleExecution', { base: baseCurrency })
+                  : t('planning.subtitleComparison', { base: baseCurrency })}
             </p>
           </div>
 
@@ -648,9 +693,9 @@ export function PlanningPage() {
             <div className="inline-flex items-center rounded-xl border border-slate-800 bg-slate-900/80 p-1 text-xs">
               {(
                 [
-                  { id: 'plan', label: 'Plan' },
-                  { id: 'execution', label: 'Execution' },
-                  { id: 'comparison', label: 'Plan vs Execution' },
+                  { id: 'plan', label: t('planning.tabPlan') },
+                  { id: 'execution', label: t('planning.tabExecution') },
+                  { id: 'comparison', label: t('planning.tabComparison') },
                 ] as const
               ).map((tab) => (
                 <button
@@ -672,7 +717,7 @@ export function PlanningPage() {
               <button
                 type="button"
                 onClick={() => setYear((y) => y - 1)}
-                aria-label="Previous year"
+                aria-label={t('common.previousYear')}
                 className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
               >
                 <ChevronLeft className="h-4 w-4" />
@@ -681,7 +726,7 @@ export function PlanningPage() {
               <button
                 type="button"
                 onClick={() => setYear((y) => y + 1)}
-                aria-label="Next year"
+                aria-label={t('common.nextYear')}
                 className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
               >
                 <ChevronRight className="h-4 w-4" />
@@ -696,7 +741,7 @@ export function PlanningPage() {
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-emerald-500/40 hover:text-emerald-300 disabled:opacity-60"
               >
                 <Copy className="h-3.5 w-3.5" />
-                Copy from {year - 1}
+                {t('planning.copyFrom', { year: year - 1 })}
               </button>
             )}
 
@@ -709,7 +754,7 @@ export function PlanningPage() {
                 className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/20"
               >
                 <CalendarCheck2 className="h-3.5 w-3.5" />
-                Close Month
+                {t('planning.closeMonth')}
               </button>
             )}
           </div>
@@ -720,25 +765,25 @@ export function PlanningPage() {
           {viewMode === 'plan' ? (
             <>
               <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-                <p className="text-xs text-slate-400">Planned Income ({year})</p>
+                <p className="text-xs text-slate-400">{t('planning.plannedIncome', { year })}</p>
                 <p className="mt-1 font-mono text-lg font-semibold text-emerald-300">
                   {formatAmount(summaries.annualIncome, 2, baseCurrency)}
                 </p>
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-                <p className="text-xs text-slate-400">Planned Expenses ({year})</p>
+                <p className="text-xs text-slate-400">{t('planning.plannedExpenses', { year })}</p>
                 <p className="mt-1 font-mono text-lg font-semibold text-rose-300">
                   {formatAmount(summaries.annualExpenses, 2, baseCurrency)}
                 </p>
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-                <p className="text-xs text-slate-400">Savings / Invest / Debt</p>
+                <p className="text-xs text-slate-400">{t('planning.allocations')}</p>
                 <p className="mt-1 font-mono text-lg font-semibold text-sky-300">
                   {formatAmount(summaries.annualAllocations, 2, baseCurrency)}
                 </p>
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-                <p className="text-xs text-slate-400">Planned Unallocated Net</p>
+                <p className="text-xs text-slate-400">{t('planning.plannedNet')}</p>
                 <p
                   className={`mt-1 font-mono text-lg font-semibold ${
                     summaries.annualNetCashflow >= 0 ? 'text-emerald-300' : 'text-amber-300'
@@ -751,40 +796,40 @@ export function PlanningPage() {
           ) : (
             <>
               <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-                <p className="text-xs text-slate-400">Actual Income ({year})</p>
+                <p className="text-xs text-slate-400">{t('planning.actualIncome', { year })}</p>
                 <p className="mt-1 font-mono text-lg font-semibold text-emerald-300">
                   {formatAmount(comparison.annualActualIncome, 2, baseCurrency)}
                 </p>
                 {viewMode === 'comparison' && (
                   <p className="mt-0.5 font-mono text-[11px] text-slate-500">
-                    Plan: {formatAmount(summaries.annualIncome, 2, baseCurrency)}
+                    {t('common.plan')}: {formatAmount(summaries.annualIncome, 2, baseCurrency)}
                   </p>
                 )}
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-                <p className="text-xs text-slate-400">Actual Expenses ({year})</p>
+                <p className="text-xs text-slate-400">{t('planning.actualExpenses', { year })}</p>
                 <p className="mt-1 font-mono text-lg font-semibold text-rose-300">
                   {formatAmount(comparison.annualActualExpenses, 2, baseCurrency)}
                 </p>
                 {viewMode === 'comparison' && (
                   <p className="mt-0.5 font-mono text-[11px] text-slate-500">
-                    Plan: {formatAmount(summaries.annualExpenses, 2, baseCurrency)}
+                    {t('common.plan')}: {formatAmount(summaries.annualExpenses, 2, baseCurrency)}
                   </p>
                 )}
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-                <p className="text-xs text-slate-400">Actual Goals (Sav/Inv/Debt)</p>
+                <p className="text-xs text-slate-400">{t('planning.actualGoals')}</p>
                 <p className="mt-1 font-mono text-lg font-semibold text-sky-300">
                   {formatAmount(comparison.annualActualAllocations, 2, baseCurrency)}
                 </p>
                 {viewMode === 'comparison' && (
                   <p className="mt-0.5 font-mono text-[11px] text-slate-500">
-                    Plan: {formatAmount(summaries.annualAllocations, 2, baseCurrency)}
+                    {t('common.plan')}: {formatAmount(summaries.annualAllocations, 2, baseCurrency)}
                   </p>
                 )}
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-                <p className="text-xs text-slate-400">Actual Unallocated Net</p>
+                <p className="text-xs text-slate-400">{t('planning.actualNet')}</p>
                 <p
                   className={`mt-1 font-mono text-lg font-semibold ${
                     comparison.actualNetCashflowAnnual >= 0 ? 'text-emerald-300' : 'text-rose-300'
@@ -793,7 +838,9 @@ export function PlanningPage() {
                   {formatAmount(comparison.actualNetCashflowAnnual, 2, baseCurrency)}
                 </p>
                 <p className="mt-0.5 font-mono text-[11px] text-slate-500">
-                  Savings pool: {formatAmount(savingsPool.total, 2, baseCurrency)}
+                  {t('planning.savingsPool', {
+                    amount: formatAmount(savingsPool.total, 2, baseCurrency),
+                  })}
                 </p>
               </div>
             </>
@@ -805,13 +852,16 @@ export function PlanningPage() {
           <div className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-300" />
             <span>
-              Projected savings drop below 0 in{' '}
-              <strong>
-                {savingsProjection.shortfallMonthCount}{' '}
-                {savingsProjection.shortfallMonthCount === 1 ? 'month' : 'months'}
-              </strong>{' '}
-              of {year} (starting pool: {formatAmount(savingsPool.total, 2, baseCurrency)}). Check the
-              red cells at the bottom of the grid.
+              {t('planning.shortfallBanner', {
+                months: t(
+                  savingsProjection.shortfallMonthCount === 1
+                    ? 'planning.shortfallOne'
+                    : 'planning.shortfallMany',
+                  { count: savingsProjection.shortfallMonthCount },
+                ),
+                year,
+                pool: formatAmount(savingsPool.total, 2, baseCurrency),
+              })}
             </span>
           </div>
         )}
@@ -824,19 +874,21 @@ export function PlanningPage() {
                 <Landmark className="h-4 w-4 text-sky-300" />
                 <div>
                   <p className="text-xs font-semibold text-sky-200">
-                    Planned Loan Disbursements ({year})
+                    {t('planning.plannedDisbTitle', { year })}
                     <span className="ml-2 rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-medium text-sky-300">
-                      Not counted as Income
+                      {t('planning.notCountedIncome')}
                     </span>
                   </p>
                   <p className="text-[11px] text-slate-400">
-                    Expected inflows total:{' '}
+                    {t('planning.expectedInflows')}{' '}
                     <span className="font-mono text-sky-200">
                       +{formatAmount(plannedDisbursements.annualTotal, 2, baseCurrency)}
                     </span>
                     {plannedDisbursements.missingRateUnits.length > 0 && (
                       <span className="ml-2 text-amber-300">
-                        (missing FX rate for {plannedDisbursements.missingRateUnits.join(', ')})
+                        {t('planning.missingFxInline', {
+                          units: plannedDisbursements.missingRateUnits.join(', '),
+                        })}
                       </span>
                     )}
                   </p>
@@ -846,11 +898,11 @@ export function PlanningPage() {
                 to="/debts"
                 className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-2.5 py-1 text-[11px] font-medium text-sky-200 transition hover:bg-sky-500/20"
               >
-                Manage / Confirm
+                {t('planning.manageConfirm')}
               </Link>
             </div>
             <div className="mt-3 grid grid-cols-3 gap-1.5 sm:grid-cols-6 lg:grid-cols-12">
-              {MONTH_LABELS_SHORT.map((label, idx) => {
+              {monthLabelsShort.map((label, idx) => {
                 const amt = plannedDisbursements.monthlyTotals[idx];
                 return (
                   <div
@@ -882,7 +934,7 @@ export function PlanningPage() {
             <button
               type="button"
               onClick={() => setNotice(null)}
-              aria-label="Dismiss notice"
+              aria-label={t('common.dismissNotice')}
               className="opacity-70 hover:opacity-100"
             >
               <X className="h-3.5 w-3.5" />
@@ -893,30 +945,32 @@ export function PlanningPage() {
         {/* Filter Chips */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap gap-1.5">
-            {(['all', ...PLAN_TYPE_ORDER] as TypeFilter[]).map((t) => (
+            {(['all', ...PLAN_TYPE_ORDER] as TypeFilter[]).map((filterType) => (
               <button
-                key={t}
+                key={filterType}
                 type="button"
-                onClick={() => setTypeFilter(t)}
+                onClick={() => setTypeFilter(filterType)}
                 className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                  typeFilter === t
+                  typeFilter === filterType
                     ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-inset ring-emerald-500/30'
                     : 'border border-slate-800 bg-slate-900/60 text-slate-400 hover:text-slate-100'
                 }`}
               >
-                {t === 'all' ? 'All Types' : CATEGORY_TYPE_META[t].label}
+                {filterType === 'all'
+                  ? t('planning.allTypes')
+                  : getCategoryTypeLabel(filterType, locale)}
               </button>
             ))}
           </div>
           {viewMode === 'plan' ? (
             <p className="flex items-center gap-1.5 text-[11px] text-slate-500">
               <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
-              Amber dot = monthly override. Savings pool start: {formatAmount(savingsPool.total, 2, baseCurrency)}
+              {t('planning.overrideLegend', {
+                amount: formatAmount(savingsPool.total, 2, baseCurrency),
+              })}
             </p>
           ) : (
-            <p className="text-[11px] text-slate-500">
-              Click any cell to inspect transactions · Click a month header to close/review month.
-            </p>
+            <p className="text-[11px] text-slate-500">{t('planning.drilldownHint')}</p>
           )}
         </div>
 
@@ -931,10 +985,10 @@ export function PlanningPage() {
             <table className="w-full min-w-[1160px] border-separate border-spacing-0 text-left">
               <caption id="annual-plan-caption" className="sr-only">
                 {viewMode === 'plan'
-                  ? `Annual budget planning grid for ${year} in ${baseCurrency}`
+                  ? t('planning.captionPlan', { year, base: baseCurrency })
                   : viewMode === 'execution'
-                    ? `Annual execution grid for ${year} in ${baseCurrency}`
-                    : `Annual Plan vs Execution grid for ${year} in ${baseCurrency}`}
+                    ? t('planning.captionExecution', { year, base: baseCurrency })
+                    : t('planning.captionComparison', { year, base: baseCurrency })}
               </caption>
               <thead className="sticky top-0 z-20 bg-slate-900">
                 <tr className="border-b border-slate-800 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
@@ -942,15 +996,15 @@ export function PlanningPage() {
                     scope="col"
                     className="sticky left-0 z-30 border-r border-b border-slate-800 bg-slate-900 px-3 py-2.5 text-left"
                   >
-                    Category
+                    {t('common.category')}
                   </th>
                   <th
                     scope="col"
                     className="border-r border-b border-slate-800 px-2 py-2.5 text-right whitespace-nowrap"
                   >
-                    {viewMode === 'plan' ? 'Default / mo' : 'Year Plan'}
+                    {viewMode === 'plan' ? t('planning.colDefaultMo') : t('planning.colYearPlan')}
                   </th>
-                  {MONTH_LABELS_SHORT.map((m, idx) => {
+                  {monthLabelsShort.map((m, idx) => {
                     const isClosed = (closesForYear.get(idx + 1)?.length ?? 0) > 0;
                     return (
                       <th
@@ -964,13 +1018,17 @@ export function PlanningPage() {
                           <button
                             type="button"
                             onClick={() => setCloseMonthTarget(idx + 1)}
-                            title={isClosed ? `${m} ${year} closed — click to view` : `Close ${m} ${year}`}
+                            title={
+                              isClosed
+                                ? t('planning.closedMonthTitle', { month: m, year })
+                                : t('planning.closeMonthTitle', { month: m, year })
+                            }
                             className="inline-flex items-center gap-1 rounded px-1 py-0.5 transition hover:bg-slate-800 hover:text-emerald-300"
                           >
                             {isClosed && (
                               <span
                                 className="h-1.5 w-1.5 rounded-full bg-emerald-400"
-                                aria-label="closed"
+                                aria-label={t('planning.closedAria')}
                               />
                             )}
                             <span>{m}</span>
@@ -980,7 +1038,7 @@ export function PlanningPage() {
                     );
                   })}
                   <th scope="col" className="border-b border-slate-800 px-3 py-2.5 text-right">
-                    Total
+                    {t('common.total')}
                   </th>
                 </tr>
               </thead>
@@ -989,6 +1047,7 @@ export function PlanningPage() {
                   ? visibleTypes.map((type) => {
                       const section = summaries.byType[type];
                       const meta = CATEGORY_TYPE_META[type];
+                      const typeLabel = getCategoryTypeLabel(type, locale);
 
                       return (
                         <Fragment key={type}>
@@ -1000,7 +1059,7 @@ export function PlanningPage() {
                               <span
                                 className={`inline-flex rounded-md border px-2 py-0.5 text-[11px] font-semibold ${meta.badgeClass}`}
                               >
-                                {meta.label}
+                                {typeLabel}
                               </span>
                             </th>
                             <td className="border-r border-b border-slate-800 px-2 py-2 text-right text-[11px] text-slate-500">
@@ -1025,7 +1084,7 @@ export function PlanningPage() {
                                 colSpan={15}
                                 className="px-4 py-3 text-xs text-slate-500 italic"
                               >
-                                No active {meta.label.toLowerCase()} categories. Add them in Categories.
+                                {t('planning.emptyActiveType', { type: typeLabel.toLowerCase() })}
                               </td>
                             </tr>
                           ) : (
@@ -1057,7 +1116,7 @@ export function PlanningPage() {
                                       </button>
                                     </th>
                                     <td className="border-r border-slate-800/70 px-2 py-2 text-right text-[10px] text-slate-500 italic">
-                                      Rollup
+                                      {t('planning.rollup')}
                                     </td>
                                     {row.months.map((val, idx) => (
                                       <td
@@ -1083,6 +1142,7 @@ export function PlanningPage() {
                   : visibleTypes.map((type) => {
                       const section = comparison.byType[type];
                       const meta = CATEGORY_TYPE_META[type];
+                      const typeLabel = getCategoryTypeLabel(type, locale);
 
                       return (
                         <Fragment key={type}>
@@ -1094,7 +1154,7 @@ export function PlanningPage() {
                               <span
                                 className={`inline-flex rounded-md border px-2 py-0.5 text-[11px] font-semibold ${meta.badgeClass}`}
                               >
-                                {meta.label}
+                                {typeLabel}
                               </span>
                             </th>
                             <td className="border-r border-b border-slate-800 px-2 py-2 text-right font-mono text-[10px] text-slate-400">
@@ -1129,7 +1189,7 @@ export function PlanningPage() {
                                 colSpan={15}
                                 className="px-4 py-3 text-xs text-slate-500 italic"
                               >
-                                No {meta.label.toLowerCase()} categories with data.
+                                {t('planning.emptyDataType', { type: typeLabel.toLowerCase() })}
                               </td>
                             </tr>
                           ) : (
@@ -1212,7 +1272,7 @@ export function PlanningPage() {
                         scope="row"
                         className="sticky left-0 z-10 border-r border-t border-slate-700 bg-slate-900 px-3 py-2.5 text-left text-xs text-slate-100"
                       >
-                        Net Planned Cashflow
+                        {t('planning.netPlannedCashflow')}
                       </th>
                       <td className="border-r border-t border-slate-700 px-2 py-2.5 text-right text-[11px] text-slate-500">
                         —
@@ -1245,7 +1305,7 @@ export function PlanningPage() {
                         scope="row"
                         className="sticky left-0 z-10 border-r border-t border-slate-800 bg-slate-900 px-3 py-2 text-left text-[11px] font-medium text-sky-300"
                       >
-                        Savings Impact (Planned + Net)
+                        {t('planning.savingsImpact')}
                       </th>
                       <td className="border-r border-t border-slate-800 px-2 py-2 text-right text-[10px] text-slate-500">
                         —
@@ -1280,10 +1340,10 @@ export function PlanningPage() {
                         scope="row"
                         className="sticky left-0 z-10 border-r border-t border-slate-800 bg-slate-950 px-3 py-2.5 text-left text-xs text-slate-200"
                       >
-                        Projected Savings Balance
+                        {t('planning.projectedSavingsBalance')}
                       </th>
                       <td
-                        title="Current savings accounts + reserved savings in bank/cash"
+                        title={t('planning.startingPoolTitle')}
                         className="border-r border-t border-slate-800 px-2 py-2.5 text-right font-mono text-[10px] font-normal text-slate-400 whitespace-nowrap"
                       >
                         {formatCompactGridNumber(savingsProjection.startingBalance)}
@@ -1295,8 +1355,8 @@ export function PlanningPage() {
                             key={idx}
                             title={
                               shortfall
-                                ? 'Projected deficit exceeds available savings!'
-                                : `Projected savings after ${MONTH_LABELS_FULL[idx]}`
+                                ? t('planning.shortfallTitle')
+                                : t('planning.projectedAfterMonth', { month: monthLabelsFull[idx] })
                             }
                             className={`border-r border-t border-slate-800 px-2 py-2.5 text-right font-mono text-[11px] whitespace-nowrap ${
                               shortfall
@@ -1325,7 +1385,7 @@ export function PlanningPage() {
                       scope="row"
                       className="sticky left-0 z-10 border-r border-t border-slate-700 bg-slate-900 px-3 py-2.5 text-left text-xs text-slate-100"
                     >
-                      Net Actual Cashflow
+                      {t('planning.netActualCashflow')}
                     </th>
                     <td className="border-r border-t border-slate-700 px-2 py-2.5 text-right font-mono text-[10px] font-normal text-slate-400">
                       {formatCompactGridNumber(comparison.plannedNetCashflowAnnual)}
@@ -1374,16 +1434,16 @@ export function PlanningPage() {
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h1 id="default-plan-title" className="text-base font-semibold text-slate-100">
-                  Monthly Default — {defaultModal.category.name}
+                  {t('planning.defaultModalTitle', { name: defaultModal.category.name })}
                 </h1>
                 <p className="mt-0.5 text-xs text-slate-400">
-                  Auto-populates all 12 months of {year} in {baseCurrency}.
+                  {t('planning.defaultModalSubtitle', { year, base: baseCurrency })}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setDefaultModal(null)}
-                aria-label="Close"
+                aria-label={t('common.close')}
                 className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
               >
                 <X className="h-4 w-4" />
@@ -1392,7 +1452,7 @@ export function PlanningPage() {
 
             <div>
               <label htmlFor="default-amt" className="mb-1 block text-xs font-medium text-slate-300">
-                Recurring Monthly Amount ({baseCurrency})
+                {t('planning.defaultAmountLabel', { base: baseCurrency })}
               </label>
               <input
                 id="default-amt"
@@ -1422,9 +1482,12 @@ export function PlanningPage() {
                   className="mt-0.5 accent-amber-400"
                 />
                 <span>
-                  Overwrite {defaultModal.overrideCount} existing monthly{' '}
-                  {defaultModal.overrideCount === 1 ? 'override' : 'overrides'} in {year}. Leave
-                  unchecked to preserve custom months.
+                  {t(
+                    defaultModal.overrideCount === 1
+                      ? 'planning.overwriteOne'
+                      : 'planning.overwriteMany',
+                    { count: defaultModal.overrideCount, year },
+                  )}
                 </span>
               </label>
             )}
@@ -1435,10 +1498,10 @@ export function PlanningPage() {
                 disabled={saving}
                 onClick={() => void handleResetLineToZero()}
                 className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-500/20 disabled:opacity-60"
-                title="Sets all 12 months and clears all overrides to 0"
+                title={t('planning.resetLineTitle')}
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                Reset line to 0
+                {t('planning.resetLineZero')}
               </button>
               <div className="flex items-center gap-2">
                 <button
@@ -1446,14 +1509,14 @@ export function PlanningPage() {
                   onClick={() => setDefaultModal(null)}
                   className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800"
                 >
-                  Cancel
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
                   className="rounded-lg bg-emerald-500 px-4 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-60"
                 >
-                  {saving ? 'Applying...' : 'Apply to Year'}
+                  {saving ? t('planning.applying') : t('planning.applyToYear')}
                 </button>
               </div>
             </div>
@@ -1474,16 +1537,19 @@ export function PlanningPage() {
             <div className="flex items-start justify-between gap-3 border-b border-slate-800 px-5 py-4">
               <div>
                 <h1 id="drilldown-modal-title" className="text-sm font-semibold text-slate-100">
-                  {drilldown.category.name} · {MONTH_LABELS_FULL[drilldown.month - 1]} {year}
+                  {drilldown.category.name} · {monthLabelsFull[drilldown.month - 1]} {year}
                 </h1>
                 <p className="mt-0.5 text-[11px] text-slate-400">
-                  {CATEGORY_TYPE_META[drilldown.category.type].label} execution details in {baseCurrency}
+                  {t('planning.drilldownSubtitle', {
+                    type: getCategoryTypeLabel(drilldown.category.type, locale),
+                    base: baseCurrency,
+                  })}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setDrilldown(null)}
-                aria-label="Close"
+                aria-label={t('common.close')}
                 className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
               >
                 <X className="h-4 w-4" />
@@ -1492,19 +1558,19 @@ export function PlanningPage() {
 
             <div className="grid grid-cols-3 gap-2 border-b border-slate-800 bg-slate-950/60 px-5 py-3 text-xs">
               <div>
-                <p className="text-[10px] uppercase text-slate-500">Planned</p>
+                <p className="text-[10px] uppercase text-slate-500">{t('planning.plannedCol')}</p>
                 <p className="font-mono font-semibold text-slate-200">
                   {formatAmount(drilldown.planned, 2, baseCurrency)}
                 </p>
               </div>
               <div>
-                <p className="text-[10px] uppercase text-slate-500">Actual</p>
+                <p className="text-[10px] uppercase text-slate-500">{t('common.actual')}</p>
                 <p className="font-mono font-semibold text-slate-100">
                   {formatAmount(drilldown.actual, 2, baseCurrency)}
                 </p>
               </div>
               <div>
-                <p className="text-[10px] uppercase text-slate-500">Diff</p>
+                <p className="text-[10px] uppercase text-slate-500">{t('common.diff')}</p>
                 <p className={`font-mono font-semibold ${trafficTextClass(drilldown.trafficLight)}`}>
                   {formatSignedCompact(drilldown.variance)}
                   {drilldown.percent !== null ? ` (${drilldown.percent.toFixed(0)}%)` : ''}
@@ -1515,7 +1581,10 @@ export function PlanningPage() {
             <div className="flex-1 overflow-y-auto p-4">
               {drilldown.transactions.length === 0 ? (
                 <p className="py-8 text-center text-xs text-slate-500">
-                  No transactions recorded for this category in {MONTH_LABELS_FULL[drilldown.month - 1]} {year}.
+                  {t('planning.drilldownEmpty', {
+                    month: monthLabelsFull[drilldown.month - 1],
+                    year,
+                  })}
                 </p>
               ) : (
                 <ul className="divide-y divide-slate-800/70">
@@ -1532,10 +1601,11 @@ export function PlanningPage() {
                         >
                           <div className="min-w-0">
                             <p className="truncate font-medium text-slate-100">
-                              {tx.note || '(No note)'}
+                              {tx.note || t('common.noNote')}
                             </p>
                             <p className="text-[11px] text-slate-400">
-                              {toDateInputValue(tx.transaction_date)} · {acc?.name ?? 'Account'}
+                              {toDateInputValue(tx.transaction_date)} ·{' '}
+                              {acc?.name ?? t('common.account')}
                             </p>
                           </div>
                           <div className="shrink-0 text-right font-mono">

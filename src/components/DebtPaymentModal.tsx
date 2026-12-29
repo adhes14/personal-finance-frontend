@@ -11,6 +11,7 @@ import {
 import { resolveOrBuildFinancingCostCategories } from '../domain/defaultCategories';
 import { formatAmount, resolveExchangeRate } from '../domain/decimal';
 import { getCurrentYearMonth, getTodayDateInputValue, isDualUnitTransfer } from '../domain/transactions';
+import { useI18n } from '../i18n/I18nContext';
 import type { Account, AnnualPlan, Category, DebtProfile, ExchangeRate, Transaction } from '../types/domain';
 
 interface DebtPaymentModalProps {
@@ -41,6 +42,7 @@ export function DebtPaymentModal({
   onSaved,
 }: DebtPaymentModalProps) {
   const { user } = useAuth();
+  const { t } = useI18n();
   const baseCurrency = user?.base_currency ?? 'USD';
   const dialogRef = useRef<HTMLDialogElement | null>(null);
 
@@ -101,22 +103,22 @@ export function DebtPaymentModal({
       setPrincipalAmount(remainingPrincipal.toFixed(2));
       setInterestAmount(nextInstallment ? nextInstallment.interest.toFixed(2) : '0.00');
       setInsuranceAmount(nextInstallment ? nextInstallment.insurance.toFixed(2) : '0.00');
-      setNote(`Full payoff: ${profile.name}`);
+      setNote(t('debtPay.noteFullPayoff', { name: profile.name }));
     } else if (nextInstallment) {
       setPrincipalAmount(nextInstallment.principal.toFixed(2));
       setInterestAmount(nextInstallment.interest.toFixed(2));
       setInsuranceAmount(nextInstallment.insurance.toFixed(2));
-      setNote(`Installment #${nextInstallment.index}: ${profile.name}`);
+      setNote(t('debtPay.noteInstallment', { index: nextInstallment.index, name: profile.name }));
     } else {
       setPrincipalAmount(remainingPrincipal.toFixed(2));
       setInterestAmount('0.00');
       setInsuranceAmount('0.00');
-      setNote(`Loan payment: ${profile.name}`);
+      setNote(t('debtPay.noteLoanPayment', { name: profile.name }));
     }
     setSourcePrincipalAmount('');
     setSourceInterestAmount('');
     setSourceInsuranceAmount('');
-  }, [isOpen, mode, progress, sourceAccounts]);
+  }, [isOpen, mode, progress, sourceAccounts, t]);
 
   const debtAccount = progress?.account ?? null;
   const sourceAccount = sourceAccounts.find((a) => a.id === sourceAccountId) ?? null;
@@ -140,7 +142,7 @@ export function DebtPaymentModal({
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!user || !progress || !debtAccount || !sourceAccount) {
-      setError('Select a valid source account.');
+      setError(t('debtPay.errSelectSource'));
       return;
     }
     setError(null);
@@ -193,7 +195,7 @@ export function DebtPaymentModal({
       });
 
       if (built.error || !built.transactions) {
-        setError(built.error ?? 'Could not build payment transactions.');
+        setError(built.error ?? t('debtPay.errBuild'));
         return;
       }
 
@@ -250,12 +252,20 @@ export function DebtPaymentModal({
       await saveLocalRecordsMultiTable(writes, db);
       onSaved(
         willSettle
-          ? `Debt "${effectiveProfile.name}" settled in full${archiveOnSettle ? ' and account archived' : ''}.`
-          : `Payment logged for "${effectiveProfile.name}" (${built.transactions.length} ledger ${built.transactions.length === 1 ? 'entry' : 'entries'}).`,
+          ? t('debtPay.noticeSettled', {
+              name: effectiveProfile.name,
+              archived: archiveOnSettle ? t('debtPay.archivedSuffix') : '',
+            })
+          : t(
+              built.transactions.length === 1
+                ? 'debtPay.noticeLoggedOne'
+                : 'debtPay.noticeLoggedMany',
+              { name: effectiveProfile.name, count: built.transactions.length },
+            ),
       );
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to record payment.');
+      setError(err instanceof Error ? err.message : t('debtPay.errSave'));
     } finally {
       setSaving(false);
     }
@@ -292,10 +302,10 @@ export function DebtPaymentModal({
               </div>
               <div>
                 <h1 id="debt-payment-modal-title" className="text-sm font-semibold text-slate-100">
-                  {mode === 'settle' ? 'Settle / Pay Off Debt' : 'Register Loan Payment'}
+                  {mode === 'settle' ? t('debtPay.settleTitle') : t('debtPay.paymentTitle')}
                 </h1>
                 <p className="text-[11px] text-slate-400">
-                  {progress.profile.name} · Current owed:{' '}
+                  {progress.profile.name} · {t('debtPay.currentOwed')}{' '}
                   <span className="font-mono text-slate-200">
                     {formatAmount(progress.remainingPrincipal, 2, unit)}
                   </span>
@@ -305,7 +315,7 @@ export function DebtPaymentModal({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close modal"
+              aria-label={t('common.closeModal')}
               className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
             >
               <X className="h-4 w-4" />
@@ -322,7 +332,7 @@ export function DebtPaymentModal({
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label htmlFor="dp-source" className="mb-1 block text-xs font-medium text-slate-300">
-                  Pay From Account
+                  {t('debtPay.payFrom')}
                 </label>
                 <select
                   id="dp-source"
@@ -341,7 +351,7 @@ export function DebtPaymentModal({
 
               <div>
                 <label htmlFor="dp-date" className="mb-1 block text-xs font-medium text-slate-300">
-                  Payment Date
+                  {t('debtPay.paymentDate')}
                 </label>
                 <input
                   id="dp-date"
@@ -357,7 +367,7 @@ export function DebtPaymentModal({
             <div className="grid gap-3 sm:grid-cols-3">
               <div>
                 <label htmlFor="dp-principal" className="mb-1 block text-xs font-medium text-slate-300">
-                  Principal ({unit})
+                  {t('common.principal')} ({unit})
                 </label>
                 <input
                   id="dp-principal"
@@ -371,7 +381,7 @@ export function DebtPaymentModal({
               </div>
               <div>
                 <label htmlFor="dp-interest" className="mb-1 block text-xs font-medium text-slate-300">
-                  Interest ({unit})
+                  {t('common.interest')} ({unit})
                 </label>
                 <input
                   id="dp-interest"
@@ -384,7 +394,7 @@ export function DebtPaymentModal({
               </div>
               <div>
                 <label htmlFor="dp-insurance" className="mb-1 block text-xs font-medium text-slate-300">
-                  Insurance ({unit})
+                  {t('common.insurance')} ({unit})
                 </label>
                 <input
                   id="dp-insurance"
@@ -400,12 +410,16 @@ export function DebtPaymentModal({
             {dualUnit && sourceAccount && (
               <div className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3">
                 <p className="text-[11px] font-medium text-amber-200">
-                  Cross-currency payment ({sourceAccount.currency_unit} → {unit}). Enter exact amounts debited from {sourceAccount.name}:
+                  {t('debtPay.crossCurrencyHint', {
+                    from: sourceAccount.currency_unit,
+                    to: unit,
+                    account: sourceAccount.name,
+                  })}
                 </p>
                 <div className="grid gap-2 sm:grid-cols-3">
                   <div>
                     <label htmlFor="dp-src-principal" className="mb-0.5 block text-[10px] text-slate-400">
-                      Principal ({sourceAccount.currency_unit})
+                      {t('common.principal')} ({sourceAccount.currency_unit})
                     </label>
                     <input
                       id="dp-src-principal"
@@ -420,7 +434,7 @@ export function DebtPaymentModal({
                   {iNum > 0 && (
                     <div>
                       <label htmlFor="dp-src-interest" className="mb-0.5 block text-[10px] text-slate-400">
-                        Interest ({sourceAccount.currency_unit})
+                        {t('common.interest')} ({sourceAccount.currency_unit})
                       </label>
                       <input
                         id="dp-src-interest"
@@ -436,7 +450,7 @@ export function DebtPaymentModal({
                   {sNum > 0 && (
                     <div>
                       <label htmlFor="dp-src-insurance" className="mb-0.5 block text-[10px] text-slate-400">
-                        Insurance ({sourceAccount.currency_unit})
+                        {t('common.insurance')} ({sourceAccount.currency_unit})
                       </label>
                       <input
                         id="dp-src-insurance"
@@ -456,7 +470,7 @@ export function DebtPaymentModal({
             {missingBaseRate && sourceAccount && (
               <div>
                 <label htmlFor="dp-fx" className="mb-1 block text-xs font-medium text-amber-200">
-                  FX Rate ({sourceAccount.currency_unit} → {baseCurrency})
+                  {t('common.fxRatePair', { from: sourceAccount.currency_unit, to: baseCurrency })}
                 </label>
                 <input
                   id="dp-fx"
@@ -465,7 +479,7 @@ export function DebtPaymentModal({
                   required
                   value={manualFrozenRate}
                   onChange={(e) => setManualFrozenRate(e.target.value)}
-                  placeholder="e.g. 6.96"
+                  placeholder="6.96"
                   className="w-full rounded-lg border border-amber-500/40 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100"
                 />
               </div>
@@ -473,25 +487,25 @@ export function DebtPaymentModal({
 
             <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-xs">
               <div className="flex items-center justify-between">
-                <span className="text-slate-400">Total Payment</span>
+                <span className="text-slate-400">{t('debtPay.totalPayment')}</span>
                 <span className="font-mono text-sm font-semibold text-slate-100">
                   {formatAmount(totalNative, 2, unit)}
                 </span>
               </div>
               <div className="mt-1 flex items-center justify-between text-[11px]">
-                <span className="text-slate-500">Remaining Principal After Payment</span>
+                <span className="text-slate-500">{t('debtPay.remainingAfter')}</span>
                 <span className={`font-mono ${remainingAfter === 0 ? 'text-emerald-300' : 'text-slate-300'}`}>
                   {formatAmount(remainingAfter, 2, unit)}
-                  {willSettle && ' (Settled)'}
+                  {willSettle && t('debtPay.settledSuffix')}
                 </span>
               </div>
               {!willSettle && progress.nextInstallment && pNum > progress.nextInstallment.principal && (
                 <p className="mt-1.5 text-[11px] text-sky-300">
-                  Extra principal detected — remaining schedule will recalculate using{' '}
+                  {t('debtPay.prepayHint')}{' '}
                   <strong>
                     {progress.profile.prepayment_mode === 'reduce_term'
-                      ? 'Reduce Term'
-                      : 'Reduce Installment'}
+                      ? t('debtPay.prepayReduceTerm')
+                      : t('debtPay.prepayReduceInstallment')}
                   </strong>
                   .
                 </p>
@@ -506,7 +520,7 @@ export function DebtPaymentModal({
                   onChange={(e) => setLinkGoalCategory(e.target.checked)}
                   className="rounded border-slate-600 bg-slate-950 text-emerald-500"
                 />
-                Count principal toward Debt Goal category in Annual Plan
+                {t('debtPay.linkGoalLabel')}
               </label>
               {willSettle && (
                 <label className="flex cursor-pointer items-center gap-2">
@@ -516,14 +530,14 @@ export function DebtPaymentModal({
                     onChange={(e) => setArchiveOnSettle(e.target.checked)}
                     className="rounded border-slate-600 bg-slate-950 text-emerald-500"
                   />
-                  Archive debt account after payoff
+                  {t('debtPay.archiveOnSettle')}
                 </label>
               )}
             </div>
 
             <div>
               <label htmlFor="dp-note" className="mb-1 block text-xs font-medium text-slate-300">
-                Note
+                {t('common.note')}
               </label>
               <input
                 id="dp-note"
@@ -540,7 +554,7 @@ export function DebtPaymentModal({
                 onClick={onClose}
                 className="rounded-lg border border-slate-700 bg-slate-900 px-4 py-2 text-xs font-medium text-slate-300 transition hover:bg-slate-800"
               >
-                Cancel
+                {t('common.cancel')}
               </button>
               <button
                 type="submit"
@@ -548,10 +562,10 @@ export function DebtPaymentModal({
                 className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-60"
               >
                 {saving
-                  ? 'Saving…'
+                  ? t('common.saving')
                   : willSettle
-                    ? 'Confirm Full Payoff'
-                    : 'Confirm Payment'}
+                    ? t('debtPay.confirmSettle')
+                    : t('debtPay.confirmPayment')}
               </button>
             </div>
           </form>
