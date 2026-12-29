@@ -744,6 +744,7 @@ export function RecurringPage() {
               <input
                 id="tpl-day"
                 type="number"
+                inputMode="numeric"
                 min={1}
                 max={31}
                 value={form.dayOfMonth}

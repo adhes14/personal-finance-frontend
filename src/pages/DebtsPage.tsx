@@ -387,8 +387,8 @@ export function DebtsPage() {
   return (
     <AppLayout>
       <div className="space-y-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-4">
+          <div className="min-w-0">
             <h2 className="text-xl font-semibold text-slate-100">Debts &amp; Loans</h2>
             <p className="mt-1 text-sm text-slate-400">
               Plan future disbursements, track interest-free or amortized loans, and split principal, interest, and insurance cleanly.
@@ -399,10 +399,10 @@ export function DebtsPage() {
               type="button"
               disabled={busy}
               onClick={() => void handleSyncAllToPlan()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-emerald-500/40 hover:text-emerald-300 disabled:opacity-60"
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-emerald-500/40 hover:text-emerald-300 disabled:opacity-60 sm:flex-none"
             >
-              <RefreshCw className="h-3.5 w-3.5" />
-              Sync to Annual Plan
+              <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+              <span>Sync to Annual Plan</span>
             </button>
             <button
               type="button"
@@ -410,37 +410,37 @@ export function DebtsPage() {
                 setEditingProfile(null);
                 setFormOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400"
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400 sm:flex-none"
             >
-              <Plus className="h-4 w-4" />
-              New Loan / Debt
+              <Plus className="h-4 w-4 shrink-0" />
+              <span>New Loan / Debt</span>
             </button>
           </div>
         </div>
 
         {/* Summary KPIs */}
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-            <p className="text-xs text-slate-400">Active Remaining Principal</p>
-            <p className="mt-1 font-mono text-lg font-semibold text-rose-300">
+        <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
+          <div className="min-w-0 rounded-xl border border-slate-800 bg-slate-900/60 p-3 sm:p-4">
+            <p className="text-[11px] leading-snug text-slate-400 sm:text-xs">Active Remaining Principal</p>
+            <p className="mt-1 truncate font-mono text-base font-semibold text-rose-300 sm:text-lg">
               {formatAmount(summary.remainingTotal, 2, baseCurrency)}
             </p>
           </div>
-          <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-            <p className="text-xs text-slate-400">Planned Disbursements</p>
-            <p className="mt-1 font-mono text-lg font-semibold text-sky-300">
+          <div className="min-w-0 rounded-xl border border-slate-800 bg-slate-900/60 p-3 sm:p-4">
+            <p className="text-[11px] leading-snug text-slate-400 sm:text-xs">Planned Disbursements</p>
+            <p className="mt-1 truncate font-mono text-base font-semibold text-sky-300 sm:text-lg">
               {formatAmount(summary.plannedDisbTotal, 2, baseCurrency)}
             </p>
           </div>
-          <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-            <p className="text-xs text-slate-400">Principal Paid ({currentYM.year} YTD)</p>
-            <p className="mt-1 font-mono text-lg font-semibold text-emerald-300">
+          <div className="min-w-0 rounded-xl border border-slate-800 bg-slate-900/60 p-3 sm:p-4">
+            <p className="text-[11px] leading-snug text-slate-400 sm:text-xs">Principal Paid ({currentYM.year} YTD)</p>
+            <p className="mt-1 truncate font-mono text-base font-semibold text-emerald-300 sm:text-lg">
               {formatAmount(summary.ytdPrincipal, 2, baseCurrency)}
             </p>
           </div>
-          <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-            <p className="text-xs text-slate-400">Interest &amp; Insurance ({currentYM.year} YTD)</p>
-            <p className="mt-1 font-mono text-lg font-semibold text-amber-300">
+          <div className="min-w-0 rounded-xl border border-slate-800 bg-slate-900/60 p-3 sm:p-4">
+            <p className="text-[11px] leading-snug text-slate-400 sm:text-xs">Interest &amp; Insurance ({currentYM.year} YTD)</p>
+            <p className="mt-1 truncate font-mono text-base font-semibold text-amber-300 sm:text-lg">
               {formatAmount(summary.ytdCost, 2, baseCurrency)}
             </p>
           </div>
@@ -541,8 +541,8 @@ export function DebtsPage() {
                   key={profile.id}
                   className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/60"
                 >
-                  <div className="flex flex-wrap items-start justify-between gap-4 p-4">
-                    <div className="min-w-0 flex-1 space-y-2">
+                  <div className="flex flex-col gap-3 p-4 md:flex-row md:items-start md:justify-between md:gap-4">
+                    <div className="w-full min-w-0 space-y-2 md:flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <h3 className="text-sm font-semibold text-slate-100">{profile.name}</h3>
                         <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium capitalize ${STATUS_BADGE[profile.status]}`}>
@@ -558,7 +558,7 @@ export function DebtsPage() {
                         )}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-x-5 gap-y-1 font-mono text-xs text-slate-300">
+                      <div className="flex flex-col gap-1 font-mono text-xs text-slate-300 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-5">
                         <span>
                           Owed:{' '}
                           <strong className={profile.status === 'settled' ? 'text-emerald-300' : 'text-slate-100'}>
@@ -568,13 +568,14 @@ export function DebtsPage() {
                         </span>
                         {profile.status === 'planned' ? (
                           <span className="inline-flex items-center gap-1 font-sans text-[11px] text-sky-300">
-                            <CalendarClock className="h-3.5 w-3.5" />
-                            Expected disbursement: {profile.disbursement_date.slice(0, 10)}
+                            <CalendarClock className="h-3.5 w-3.5 shrink-0" />
+                            <span>Expected disbursement: {profile.disbursement_date.slice(0, 10)}</span>
                           </span>
                         ) : p.nextInstallment && profile.status === 'active' ? (
-                          <span className="inline-flex items-center gap-1 font-sans text-[11px] text-amber-200">
-                            <CalendarClock className="h-3.5 w-3.5" />
-                            Next: {p.nextInstallment.date} ·{' '}
+                          <span className="inline-flex flex-wrap items-center gap-1 font-sans text-[11px] text-amber-200">
+                            <CalendarClock className="h-3.5 w-3.5 shrink-0" />
+                            <span>Next: {p.nextInstallment.date}</span>
+                            <span aria-hidden="true">·</span>
                             <span className="font-mono">
                               {formatAmount(p.nextInstallment.total, 2, unit)}
                             </span>
@@ -582,7 +583,7 @@ export function DebtsPage() {
                         ) : null}
                       </div>
 
-                      <div className="max-w-md space-y-1">
+                      <div className="w-full max-w-md space-y-1">
                         <div className="h-1.5 overflow-hidden rounded-full bg-slate-800">
                           <div
                             className={`h-full rounded-full transition-all duration-300 ${
@@ -591,7 +592,7 @@ export function DebtsPage() {
                             style={{ width: `${p.progressPercent}%` }}
                           />
                         </div>
-                        <p className="text-[10px] text-slate-500">
+                        <p className="text-[11px] leading-relaxed text-slate-400 sm:text-[10px] sm:text-slate-500">
                           {Math.round(p.progressPercent)}% paid · Principal paid:{' '}
                           {formatAmount(p.principalPaid, 2, unit)}
                           {(p.interestPaid > 0 || p.insurancePaid > 0) && (
@@ -601,7 +602,7 @@ export function DebtsPage() {
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-800/70 pt-3 md:shrink-0 md:border-t-0 md:pt-0">
                       {profile.status === 'planned' && (
                         <button
                           type="button"
@@ -617,7 +618,7 @@ export function DebtsPage() {
                           <button
                             type="button"
                             onClick={() => setPaymentModal({ mode: 'payment', progress: p })}
-                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400"
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400 sm:px-3"
                           >
                             <CreditCard className="h-3.5 w-3.5" />
                             Pay
@@ -625,7 +626,7 @@ export function DebtsPage() {
                           <button
                             type="button"
                             onClick={() => setPaymentModal({ mode: 'settle', progress: p })}
-                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/20"
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 py-1.5 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/20 sm:px-2.5"
                           >
                             <CheckCircle2 className="h-3.5 w-3.5" />
                             Settle
@@ -635,7 +636,7 @@ export function DebtsPage() {
                       <button
                         type="button"
                         onClick={() => setExpandedId(isExpanded ? null : profile.id)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-300 transition hover:bg-slate-800"
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-300 transition hover:bg-slate-800 sm:px-2.5"
                       >
                         {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                         Details
@@ -647,7 +648,7 @@ export function DebtsPage() {
                           setFormOpen(true);
                         }}
                         aria-label={`Edit ${profile.name}`}
-                        className="rounded-lg border border-slate-700 bg-slate-950 p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                        className="ml-auto inline-flex items-center justify-center rounded-lg border border-slate-700 bg-slate-950 p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100 md:ml-0"
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </button>
@@ -655,7 +656,7 @@ export function DebtsPage() {
                         type="button"
                         onClick={() => setDeleteTarget(p)}
                         aria-label={`Delete ${profile.name}`}
-                        className="rounded-lg border border-slate-700 bg-slate-950 p-1.5 text-slate-400 hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300"
+                        className="inline-flex items-center justify-center rounded-lg border border-slate-700 bg-slate-950 p-1.5 text-slate-400 hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -665,7 +666,7 @@ export function DebtsPage() {
                   {isExpanded && (
                     <div className="grid gap-5 border-t border-slate-800 bg-slate-950/50 p-4 lg:grid-cols-2">
                       {/* Remaining Schedule */}
-                      <div className="space-y-2">
+                      <div className="min-w-0 space-y-2">
                         <h4 id={`sched-cap-${profile.id}`} className="text-xs font-semibold text-slate-200">
                           Remaining Schedule ({p.remainingSchedule.length})
                         </h4>
@@ -676,9 +677,9 @@ export function DebtsPage() {
                             tabIndex={0}
                             role="region"
                             aria-labelledby={`sched-cap-${profile.id}`}
-                            className="max-h-60 overflow-auto rounded-xl border border-slate-800 bg-slate-950"
+                            className="debt-schedule-container max-h-72 overflow-auto rounded-xl border border-slate-800 bg-slate-950"
                           >
-                            <table className="w-full border-separate border-spacing-0 text-left font-mono text-[11px]">
+                            <table className="debt-schedule-table w-full border-separate border-spacing-0 text-left font-mono text-[11px]">
                               <thead className="sticky top-0 bg-slate-900 text-slate-400">
                                 <tr>
                                   <th className="px-2 py-1.5">#</th>
@@ -692,12 +693,24 @@ export function DebtsPage() {
                               <tbody className="divide-y divide-slate-800/70 text-slate-300">
                                 {p.remainingSchedule.map((row) => (
                                   <tr key={row.index}>
-                                    <td className="px-2 py-1.5 text-slate-500">{row.index}</td>
-                                    <td className="px-2 py-1.5 whitespace-nowrap">{row.date}</td>
-                                    <td className="px-2 py-1.5 text-right">{formatAmount(row.principal, 2)}</td>
-                                    <td className="px-2 py-1.5 text-right text-rose-300/90">{formatAmount(row.interest, 2)}</td>
-                                    <td className="px-2 py-1.5 text-right text-amber-300/90">{formatAmount(row.insurance, 2)}</td>
-                                    <td className="px-2 py-1.5 text-right font-semibold text-slate-100">{formatAmount(row.total, 2)}</td>
+                                    <td data-col="index" data-label="#" className="px-2 py-1.5 text-slate-400 sm:text-slate-500">
+                                      {row.index}
+                                    </td>
+                                    <td data-col="date" data-label="Date" className="px-2 py-1.5 whitespace-nowrap">
+                                      {row.date}
+                                    </td>
+                                    <td data-col="principal" data-label="Principal" className="px-2 py-1.5 text-right">
+                                      {formatAmount(row.principal, 2)}
+                                    </td>
+                                    <td data-col="interest" data-label="Interest" className="px-2 py-1.5 text-right text-rose-300/90">
+                                      {formatAmount(row.interest, 2)}
+                                    </td>
+                                    <td data-col="insurance" data-label="Insurance" className="px-2 py-1.5 text-right text-amber-300/90">
+                                      {formatAmount(row.insurance, 2)}
+                                    </td>
+                                    <td data-col="total" data-label="Total" className="px-2 py-1.5 text-right font-semibold text-slate-100">
+                                      {formatAmount(row.total, 2)}
+                                    </td>
                                   </tr>
                                 ))}
                               </tbody>
@@ -707,21 +720,21 @@ export function DebtsPage() {
                       </div>
 
                       {/* Grouped Payment History */}
-                      <div className="space-y-2">
+                      <div className="min-w-0 space-y-2">
                         <h4 className="text-xs font-semibold text-slate-200">
                           History ({p.paymentHistory.length})
                         </h4>
                         {p.paymentHistory.length === 0 ? (
                           <p className="text-xs text-slate-500">No linked disbursements or payments recorded yet.</p>
                         ) : (
-                          <ul className="max-h-60 space-y-2 overflow-auto">
+                          <ul className="max-h-72 space-y-2 overflow-auto">
                             {p.paymentHistory.map((group) => (
                               <li
                                 key={group.groupId}
-                                className="flex items-start justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs"
+                                className="flex flex-col gap-2 rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs sm:flex-row sm:items-start sm:justify-between sm:gap-3"
                               >
-                                <div className="space-y-0.5">
-                                  <div className="flex items-center gap-2">
+                                <div className="min-w-0 space-y-0.5">
+                                  <div className="flex flex-wrap items-center gap-2">
                                     <span className="font-mono text-[11px] text-slate-400">{group.date}</span>
                                     <span
                                       className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
@@ -733,7 +746,7 @@ export function DebtsPage() {
                                       {group.isDisbursement ? 'Disbursement' : 'Payment'}
                                     </span>
                                   </div>
-                                  <p className="text-[11px] text-slate-300">
+                                  <p className="text-[11px] leading-relaxed text-slate-300">
                                     Principal {formatAmount(group.principal, 2, unit)}
                                     {!group.isDisbursement && group.interest > 0 && (
                                       <> · Interest {formatAmount(group.interest, 2, unit)}</>
@@ -746,7 +759,7 @@ export function DebtsPage() {
                                 <button
                                   type="button"
                                   onClick={() => void handleUndoPaymentGroup(p, group)}
-                                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300"
+                                  className="inline-flex shrink-0 items-center justify-center gap-1 self-start rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-300 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300 sm:px-2 sm:py-1"
                                 >
                                   <Undo2 className="h-3 w-3" />
                                   Undo
@@ -767,14 +780,14 @@ export function DebtsPage() {
         {/* Simple Debt Accounts (e.g. Credit Cards) */}
         {simpleDebtAccounts.length > 0 && (
           <section className="rounded-2xl border border-slate-800 bg-slate-900/40 p-4">
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <div>
+            <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0">
                 <h3 className="text-sm font-semibold text-slate-200">Simple Debt Accounts</h3>
                 <p className="text-xs text-slate-400">
                   Revolving debt accounts without a loan schedule (such as credit cards).
                 </p>
               </div>
-              <Link to="/accounts" className="text-xs font-medium text-emerald-300 hover:text-emerald-200">
+              <Link to="/accounts" className="shrink-0 text-xs font-medium text-emerald-300 hover:text-emerald-200">
                 Manage in Accounts
               </Link>
             </div>
@@ -784,10 +797,10 @@ export function DebtsPage() {
                 return (
                   <div
                     key={acc.id}
-                    className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2.5 text-xs"
+                    className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2.5 text-xs"
                   >
-                    <span className="font-medium text-slate-200">{acc.name}</span>
-                    <span className="font-mono text-rose-300">
+                    <span className="truncate font-medium text-slate-200">{acc.name}</span>
+                    <span className="shrink-0 font-mono text-rose-300">
                       {formatAmount(bal, acc.precision, acc.currency_unit)}
                     </span>
                   </div>
@@ -835,7 +848,7 @@ export function DebtsPage() {
           if (disburseDialogRef.current) disburseDialogRef.current.returnValue = '';
           setDisburseTarget(null);
         }}
-        className="m-auto w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-0 text-slate-100 shadow-2xl backdrop:bg-slate-950/75"
+        className="m-auto w-[calc(100%-1.5rem)] max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-0 text-slate-100 shadow-2xl backdrop:bg-slate-950/75"
       >
         {disburseTarget && disburseTarget.account && (
           <form onSubmit={(e) => void handleConfirmDisbursement(e)} className="space-y-4 p-5">
@@ -883,7 +896,7 @@ export function DebtsPage() {
               </select>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label htmlFor="disb-date" className="mb-1 block text-xs font-medium text-slate-300">
                   Disbursement Date
@@ -976,7 +989,7 @@ export function DebtsPage() {
           if (deleteDialogRef.current) deleteDialogRef.current.returnValue = '';
           setDeleteTarget(null);
         }}
-        className="m-auto w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-0 text-slate-100 shadow-2xl backdrop:bg-slate-950/75"
+        className="m-auto w-[calc(100%-1.5rem)] max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-0 text-slate-100 shadow-2xl backdrop:bg-slate-950/75"
       >
         {deleteTarget && (
           <div className="space-y-4 p-5">
