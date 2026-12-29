@@ -399,3 +399,92 @@ export function computeAnnualGridSummaries(
       byType.savings.yearTotal + byType.investment.yearTotal + byType.debt.yearTotal,
   };
 }
+
+export interface BuildClearCategoryYearParams {
+  userId: string;
+  categoryId: string;
+  year: number;
+  existingPlans: AnnualPlan[];
+  precision?: number;
+}
+
+/**
+ * Resets a category's plan for the given year back to 0 across all existing monthly records
+ * and clears all per-month overrides (`is_override = false`).
+ */
+export function buildClearCategoryYearBatch(params: BuildClearCategoryYearParams): AnnualPlan[] {
+  const { userId, categoryId, year, existingPlans, precision = 2 } = params;
+  const zeroStr = normalizeDecimalString('0', precision);
+  const now = new Date().toISOString();
+
+  const batch: AnnualPlan[] = [];
+  for (const plan of existingPlans) {
+    if (plan.deleted_at !== null || plan.category_id !== categoryId || plan.year !== year) {
+      continue;
+    }
+    if (plan.planned_amount === zeroStr && !plan.is_override) {
+      continue;
+    }
+    batch.push({
+      ...plan,
+      user_id: plan.user_id || userId,
+      planned_amount: zeroStr,
+      is_override: false,
+      updated_at: now,
+    });
+  }
+
+  return batch;
+}
+
+export interface PlannedSavingsProjection {
+  startingBalance: number;
+  savingsFlowMonths: number[]; // planned savings + net unallocated cashflow
+  savingsFlowAnnual: number;
+  projectedBalanceMonths: number[]; // running pool balance after each month
+  hasShortfallMonths: boolean[];
+  endingBalance: number;
+  shortfallMonthCount: number;
+}
+
+/**
+ * Projects month-by-month liquid savings pool starting from real savings accounts
+ * plus reserved savings inside bank/cash accounts.
+ * Negative unallocated months draw down the projected savings pool and are flagged if < 0.
+ */
+export function computePlannedSavingsProjection(
+  startingSavingsPoolBase: number,
+  summaries: AnnualGridSummaries,
+): PlannedSavingsProjection {
+  const start = Number.isFinite(startingSavingsPoolBase) ? startingSavingsPoolBase : 0;
+  const savingsFlowMonths = zeroMonths();
+  const projectedBalanceMonths = zeroMonths();
+  const hasShortfallMonths: boolean[] = Array(12).fill(false);
+
+  let running = start;
+  let savingsFlowAnnual = 0;
+  let shortfallMonthCount = 0;
+
+  for (let i = 0; i < 12; i++) {
+    const flow = summaries.byType.savings.monthlyTotals[i] + summaries.monthlyNetCashflow[i];
+    savingsFlowMonths[i] = flow;
+    savingsFlowAnnual += flow;
+    running += flow;
+    projectedBalanceMonths[i] = running;
+    if (running < -0.005) {
+      hasShortfallMonths[i] = true;
+      shortfallMonthCount++;
+    }
+  }
+
+  return {
+    startingBalance: start,
+    savingsFlowMonths,
+    savingsFlowAnnual,
+    projectedBalanceMonths,
+    hasShortfallMonths,
+    endingBalance: running,
+    shortfallMonthCount,
+  };
+}
+
