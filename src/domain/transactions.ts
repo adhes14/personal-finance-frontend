@@ -311,7 +311,11 @@ export function validateAndBuildTransaction(
   }
 
   const now = new Date().toISOString();
-  const txDate = normalizeTransactionDateToISO(input.transactionDate);
+  const txDate =
+    input.existing &&
+    toDateInputValue(input.existing.transaction_date) === toDateInputValue(input.transactionDate)
+      ? input.existing.transaction_date
+      : normalizeTransactionDateToISO(input.transactionDate);
   const note = (input.note ?? '').trim();
 
   const record: Transaction = input.existing
@@ -503,3 +507,337 @@ export function buildCategorySelectOptions(
   }
   return options;
 }
+
+export type TransactionGroupBy = 'day' | 'week' | 'category' | 'account' | 'none';
+
+export interface TransactionGroup {
+  key: string;
+  label: string;
+  sublabel?: string;
+  items: Transaction[];
+  income: number;
+  expenses: number;
+  transfers: number;
+  goalTransfers: number;
+  net: number;
+}
+
+const DEBT_COMPONENT_RANK: Record<string, number> = {
+  principal: 4,
+  interest: 3,
+  insurance: 2,
+  disbursement: 1,
+};
+
+function parseTimestampMs(value: string | null | undefined): number {
+  if (!value) return 0;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+/**
+ * Sorts transactions newest-first:
+ * 1. Calendar day (`YYYY-MM-DD`) descending, keeping backfilled dates on their accounting day
+ * 2. Creation timestamp (`created_at`) descending down to milliseconds (fixes T12:00:00Z ties
+ *    and ensures reconciliation adjustments using `now` don't jump ahead of newer manual entries)
+ * 3. Parsed `transaction_date` timestamp descending
+ * 4. `updated_at` timestamp descending
+ * 5. Logical debt component order when sharing the same timestamp
+ * 6. Deterministic `id` descending tie-breaker
+ */
+export function compareTransactionsByRecency(a: Transaction, b: Transaction): number {
+  const aDay = toDateInputValue(a.transaction_date);
+  const bDay = toDateInputValue(b.transaction_date);
+  if (aDay !== bDay) {
+    return bDay.localeCompare(aDay);
+  }
+
+  const createdDiff = parseTimestampMs(b.created_at) - parseTimestampMs(a.created_at);
+  if (createdDiff !== 0) {
+    return createdDiff;
+  }
+
+  const txDateDiff = parseTimestampMs(b.transaction_date) - parseTimestampMs(a.transaction_date);
+  if (txDateDiff !== 0) {
+    return txDateDiff;
+  }
+
+  const updatedDiff = parseTimestampMs(b.updated_at) - parseTimestampMs(a.updated_at);
+  if (updatedDiff !== 0) {
+    return updatedDiff;
+  }
+
+  if (
+    a.debt_payment_group_id &&
+    a.debt_payment_group_id === b.debt_payment_group_id &&
+    a.debt_component !== b.debt_component
+  ) {
+    const aRank = DEBT_COMPONENT_RANK[a.debt_component ?? ''] ?? 0;
+    const bRank = DEBT_COMPONENT_RANK[b.debt_component ?? ''] ?? 0;
+    if (aRank !== bRank) {
+      return bRank - aRank;
+    }
+  }
+
+  return b.id.localeCompare(a.id);
+}
+
+const TIME_FORMATTER_HMS = new Intl.DateTimeFormat(undefined, {
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+});
+
+const FULL_DATETIME_FORMATTER = new Intl.DateTimeFormat(undefined, {
+  dateStyle: 'medium',
+  timeStyle: 'medium',
+});
+
+const DAY_LABEL_FORMATTER = new Intl.DateTimeFormat('en-US', {
+  weekday: 'short',
+  month: 'short',
+  day: 'numeric',
+  timeZone: 'UTC',
+});
+
+const SHORT_MONTH_DAY_FORMATTER = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  timeZone: 'UTC',
+});
+
+function parseCalendarDateUTC(dateKey: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) return null;
+  return new Date(Date.UTC(year, month - 1, day));
+}
+
+function formatDateKeyUTC(d: Date): string {
+  const y = String(d.getUTCFullYear()).padStart(4, '0');
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function shiftDateKeyUTC(dateKey: string, deltaDays: number): string {
+  const d = parseCalendarDateUTC(dateKey);
+  if (!d) return dateKey;
+  d.setUTCDate(d.getUTCDate() + deltaDays);
+  return formatDateKeyUTC(d);
+}
+
+/**
+ * Formats a transaction's recorded time (`HH:mm:ss` local time) from `created_at`
+ * so sub-minute ordering is visible directly in the ledger.
+ */
+export function formatTransactionTime(tx: Transaction): string | null {
+  const ms = parseTimestampMs(tx.created_at);
+  if (ms === 0) return null;
+  return TIME_FORMATTER_HMS.format(new Date(ms));
+}
+
+export function formatTransactionLoggedTooltip(tx: Transaction): string | undefined {
+  const ms = parseTimestampMs(tx.created_at);
+  if (ms === 0) return undefined;
+  return `Logged ${FULL_DATETIME_FORMATTER.format(new Date(ms))}`;
+}
+
+function formatDayGroupLabel(
+  dateKey: string,
+  todayDate: string,
+): { label: string; sublabel: string } {
+  const d = parseCalendarDateUTC(dateKey);
+  const formatted = d ? DAY_LABEL_FORMATTER.format(d) : dateKey;
+  const yesterdayDate = shiftDateKeyUTC(todayDate, -1);
+
+  if (dateKey === todayDate) {
+    return { label: `Today · ${formatted}`, sublabel: dateKey };
+  }
+  if (dateKey === yesterdayDate) {
+    return { label: `Yesterday · ${formatted}`, sublabel: dateKey };
+  }
+  return { label: formatted, sublabel: dateKey };
+}
+
+/**
+ * Computes ISO Monday–Sunday week boundaries for a `YYYY-MM-DD` calendar date using UTC math.
+ * Optionally clips start/end to the calendar month of `dateKey` so month views stay tidy.
+ */
+export function getTransactionWeekRange(
+  dateKey: string,
+  clipToMonth = false,
+): { key: string; start: string; end: string } {
+  const d = parseCalendarDateUTC(dateKey);
+  if (!d) return { key: dateKey, start: dateKey, end: dateKey };
+
+  const dayOfWeek = d.getUTCDay(); // 0=Sun, 1=Mon, ..., 6=Sat
+  const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+
+  const monday = new Date(d.getTime());
+  monday.setUTCDate(d.getUTCDate() + diffToMonday);
+  const sunday = new Date(monday.getTime());
+  sunday.setUTCDate(monday.getUTCDate() + 6);
+
+  const key = formatDateKeyUTC(monday);
+  let startDate = monday;
+  let endDate = sunday;
+
+  if (clipToMonth) {
+    const monthStart = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
+    const monthEnd = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0));
+    if (startDate < monthStart) startDate = monthStart;
+    if (endDate > monthEnd) endDate = monthEnd;
+  }
+
+  return {
+    key,
+    start: formatDateKeyUTC(startDate),
+    end: formatDateKeyUTC(endDate),
+  };
+}
+
+function getRootCategoryBucket(
+  tx: Transaction,
+  categoryById: Map<string, Category>,
+): { key: string; label: string; sublabel?: string } {
+  if (tx.type === 'adjustment') {
+    return { key: 'type:adjustment', label: 'Reconciliation Adjustments', sublabel: 'adjustment' };
+  }
+  if (tx.type === 'valuation') {
+    return { key: 'type:valuation', label: 'Valuations / Gain-Loss', sublabel: 'valuation' };
+  }
+  if (tx.type === 'transfer' && !tx.category_id) {
+    return { key: 'type:neutral-transfer', label: 'Neutral Transfers', sublabel: 'transfer' };
+  }
+  if (!tx.category_id) {
+    return { key: 'cat:uncategorized', label: 'Uncategorized', sublabel: tx.type };
+  }
+  const cat = categoryById.get(tx.category_id);
+  if (!cat) {
+    return { key: 'cat:unknown', label: 'Unknown category', sublabel: tx.type };
+  }
+  const root = cat.parent_id ? (categoryById.get(cat.parent_id) ?? cat) : cat;
+  return { key: `cat:${root.id}`, label: root.name, sublabel: root.type };
+}
+
+function summarizeGroupItems(items: Transaction[]) {
+  let income = 0;
+  let expenses = 0;
+  let transfers = 0;
+  let goalTransfers = 0;
+
+  for (const tx of items) {
+    const baseVal = getTransactionBaseAmount(tx);
+    if (tx.type === 'income') income += baseVal;
+    else if (tx.type === 'expense') expenses += baseVal;
+    else if (tx.type === 'transfer') {
+      transfers += baseVal;
+      if (tx.category_id !== null) goalTransfers += baseVal;
+    }
+  }
+
+  return { income, expenses, transfers, goalTransfers, net: income - expenses };
+}
+
+export interface GroupTransactionsContext {
+  accounts: Account[];
+  categories: Category[];
+  todayDate?: string;
+}
+
+/**
+ * Groups transactions into ordered buckets with base-currency subtotals.
+ * Items inside every group are always sorted by `compareTransactionsByRecency`.
+ */
+export function groupTransactions(
+  transactions: Transaction[],
+  groupBy: TransactionGroupBy,
+  context: GroupTransactionsContext,
+): TransactionGroup[] {
+  const sorted = [...transactions].sort(compareTransactionsByRecency);
+  if (sorted.length === 0) return [];
+
+  if (groupBy === 'none') {
+    const totals = summarizeGroupItems(sorted);
+    return [{ key: 'all', label: 'All transactions', items: sorted, ...totals }];
+  }
+
+  const todayDate = context.todayDate ?? getTodayDateInputValue();
+  const accountById = new Map(context.accounts.map((a) => [a.id, a]));
+  const categoryById = new Map(context.categories.map((c) => [c.id, c]));
+
+  const buckets = new Map<string, { label: string; sublabel?: string; items: Transaction[] }>();
+
+  for (const tx of sorted) {
+    let key: string;
+    let label: string;
+    let sublabel: string | undefined;
+
+    if (groupBy === 'day') {
+      const dateKey = toDateInputValue(tx.transaction_date);
+      const formatted = formatDayGroupLabel(dateKey, todayDate);
+      key = dateKey;
+      label = formatted.label;
+      sublabel = formatted.sublabel;
+    } else if (groupBy === 'week') {
+      const dateKey = toDateInputValue(tx.transaction_date);
+      const range = getTransactionWeekRange(dateKey, true);
+      const startObj = parseCalendarDateUTC(range.start);
+      const endObj = parseCalendarDateUTC(range.end);
+      const startLabel = startObj ? SHORT_MONTH_DAY_FORMATTER.format(startObj) : range.start;
+      const endLabel = endObj ? SHORT_MONTH_DAY_FORMATTER.format(endObj) : range.end;
+      key = range.key;
+      label = startLabel === endLabel ? startLabel : `${startLabel} – ${endLabel}`;
+      sublabel = range.start === range.end ? range.start : `${range.start} to ${range.end}`;
+    } else if (groupBy === 'category') {
+      const bucket = getRootCategoryBucket(tx, categoryById);
+      key = bucket.key;
+      label = bucket.label;
+      sublabel = bucket.sublabel;
+    } else {
+      const acc = accountById.get(tx.account_id);
+      key = `acc:${tx.account_id}`;
+      label = acc?.name ?? 'Deleted account';
+      sublabel = acc?.currency_unit.toUpperCase();
+    }
+
+    const existing = buckets.get(key);
+    if (existing) {
+      existing.items.push(tx);
+    } else {
+      buckets.set(key, { label, sublabel, items: [tx] });
+    }
+  }
+
+  const groups: TransactionGroup[] = Array.from(buckets.entries()).map(([key, bucket]) => ({
+    key,
+    label: bucket.label,
+    sublabel: bucket.sublabel,
+    items: bucket.items,
+    ...summarizeGroupItems(bucket.items),
+  }));
+
+  if (groupBy === 'day' || groupBy === 'week') {
+    groups.sort((a, b) => b.key.localeCompare(a.key));
+  } else if (groupBy === 'category') {
+    groups.sort((a, b) => {
+      const aMag = a.income + a.expenses + a.transfers;
+      const bMag = b.income + b.expenses + b.transfers;
+      if (aMag !== bMag) return bMag - aMag;
+      return a.label.localeCompare(b.label);
+    });
+  } else if (groupBy === 'account') {
+    groups.sort((a, b) => {
+      if (a.items.length !== b.items.length) return b.items.length - a.items.length;
+      return a.label.localeCompare(b.label);
+    });
+  }
+
+  return groups;
+}
+
