@@ -21,12 +21,14 @@ import {
   softDeleteReconciliationAtomically,
   type MultiTableWrite,
 } from '../db/mutations';
+import { getAccountTypeLabel } from '../domain/currencies';
 import {
   convertToBaseCurrency,
   formatAmount,
   normalizeDecimalString,
   resolveExchangeRate,
 } from '../domain/decimal';
+import { computeReservedSavingsByAccount } from '../domain/monthlyClose';
 import {
   buildReconciliationRecords,
   calculateReconciliationDifference,
@@ -36,17 +38,9 @@ import {
   getReconciliationHealth,
   type ReconciliationHealthStatus,
 } from '../domain/reconciliation';
-import { computeReservedSavingsByAccount } from '../domain/monthlyClose';
 import { computeAccountBalances } from '../domain/transactions';
+import { useI18n } from '../i18n/I18nContext';
 import type { Account, ReconciliationCheckpoint } from '../types/domain';
-
-const ACCOUNT_TYPE_LABELS: Record<Account['type'], string> = {
-  cash: 'Cash',
-  bank: 'Bank',
-  savings: 'Savings',
-  investment: 'Investment',
-  debt: 'Debt / Credit',
-};
 
 export function HealthBadge({ status, label }: { status: ReconciliationHealthStatus; label: string }) {
   const styles: Record<ReconciliationHealthStatus, string> = {
@@ -74,6 +68,7 @@ export function HealthBadge({ status, label }: { status: ReconciliationHealthSta
 
 export function ReconcilePage() {
   const { user } = useAuth();
+  const { t, locale } = useI18n();
   const baseCurrency = user?.base_currency ?? 'USD';
   const { openCreate } = useQuickAdd();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -281,7 +276,7 @@ export function ReconcilePage() {
       });
 
       if (result.error || !result.checkpoint) {
-        setError(result.error ?? 'Could not save reconciliation checkpoint.');
+        setError(result.error ?? t('reconcile.errSave'));
         return;
       }
 
@@ -295,14 +290,18 @@ export function ReconcilePage() {
 
       setFeedback(
         result.adjustmentTransaction
-          ? `Reconciled "${selectedAccount.name}" with ${getAutoAdjustmentLabel(
-              result.adjustmentTransaction.type === 'valuation' ? 'valuation' : 'adjustment',
-            )} (${formatAmount(
-              result.adjustmentTransaction.amount,
-              selectedAccount.precision,
-              selectedAccount.currency_unit,
-            )}).`
-          : `Reconciled "${selectedAccount.name}" — balances matched with zero difference.`,
+          ? t('reconcile.noticeAdjusted', {
+              name: selectedAccount.name,
+              label: getAutoAdjustmentLabel(
+                result.adjustmentTransaction.type === 'valuation' ? 'valuation' : 'adjustment',
+              ),
+              amount: formatAmount(
+                result.adjustmentTransaction.amount,
+                selectedAccount.precision,
+                selectedAccount.currency_unit,
+              ),
+            })
+          : t('reconcile.noticeMatched', { name: selectedAccount.name }),
       );
       closeModal();
     } catch (err) {
@@ -314,11 +313,11 @@ export function ReconcilePage() {
 
   async function handleDeleteCheckpoint(cp: ReconciliationCheckpoint) {
     const label = cp.adjustment_transaction_id
-      ? 'Delete this reconciliation checkpoint and its linked auto-adjustment transaction?'
-      : 'Delete this reconciliation checkpoint?';
+      ? t('reconcile.confirmDeleteLinked')
+      : t('reconcile.confirmDelete');
     if (!window.confirm(label)) return;
     await softDeleteReconciliationAtomically(cp.id, cp.adjustment_transaction_id);
-    setFeedback('Reconciliation checkpoint deleted.');
+    setFeedback(t('reconcile.noticeDeleted'));
   }
 
   return (
@@ -326,16 +325,14 @@ export function ReconcilePage() {
       <div className="space-y-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h2 className="text-lg font-semibold text-slate-100">Account Reconciliation</h2>
-            <p className="mt-0.5 text-xs text-slate-400">
-              Compare calculated system balances against real-world statements. Auto-adjustments never pollute expense or income budgets.
-            </p>
+            <h2 className="text-lg font-semibold text-slate-100">{t('reconcile.title')}</h2>
+            <p className="mt-0.5 text-xs text-slate-400">{t('reconcile.subtitle')}</p>
           </div>
           <Link
             to="/accounts"
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-emerald-500/40 hover:text-emerald-300"
           >
-            Manage Accounts
+            {t('reconcile.manageAccounts')}
           </Link>
         </div>
 
@@ -348,7 +345,7 @@ export function ReconcilePage() {
             <button
               type="button"
               onClick={() => setFeedback(null)}
-              aria-label="Dismiss message"
+              aria-label={t('reconcile.dismissMessage')}
               className="rounded p-1 text-emerald-300/80 hover:bg-emerald-500/20 hover:text-emerald-200"
             >
               <X className="h-3.5 w-3.5" />
@@ -359,19 +356,19 @@ export function ReconcilePage() {
         {/* Summary KPI Strip */}
         <div className="grid gap-3 sm:grid-cols-3">
           <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-            <p className="text-xs text-slate-400">Up to Date (≤ 14 days)</p>
+            <p className="text-xs text-slate-400">{t('reconcile.kpiFresh')}</p>
             <p className="mt-1 font-mono text-2xl font-semibold text-emerald-300">
               {healthCounts.fresh}
             </p>
           </div>
           <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-            <p className="text-xs text-slate-400">Due / Overdue (&gt; 14 days)</p>
+            <p className="text-xs text-slate-400">{t('reconcile.kpiAttention')}</p>
             <p className="mt-1 font-mono text-2xl font-semibold text-amber-300">
               {healthCounts.attention}
             </p>
           </div>
           <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-            <p className="text-xs text-slate-400">Never Reconciled</p>
+            <p className="text-xs text-slate-400">{t('reconcile.kpiNever')}</p>
             <p className="mt-1 font-mono text-2xl font-semibold text-slate-300">
               {healthCounts.never}
             </p>
@@ -381,22 +378,22 @@ export function ReconcilePage() {
         {/* Active Accounts List */}
         <section className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/50">
           <div className="flex items-center justify-between border-b border-slate-800/80 px-4 py-3">
-            <h3 className="text-sm font-semibold text-slate-100">Active Accounts</h3>
-            <span className="text-xs text-slate-500">{activeAccounts.length} accounts</span>
+            <h3 className="text-sm font-semibold text-slate-100">{t('reconcile.activeAccounts')}</h3>
+            <span className="text-xs text-slate-500">
+              {t('reconcile.accountsCount', { count: activeAccounts.length })}
+            </span>
           </div>
 
           {activeAccounts.length === 0 ? (
             <div className="px-6 py-12 text-center">
-              <p className="text-sm font-medium text-slate-300">No active accounts to reconcile</p>
-              <p className="mt-1 text-xs text-slate-500">
-                Create your bank, cash, savings, investment, or debt accounts first.
-              </p>
+              <p className="text-sm font-medium text-slate-300">{t('reconcile.emptyTitle')}</p>
+              <p className="mt-1 text-xs text-slate-500">{t('reconcile.emptySubtitle')}</p>
               <Link
                 to="/accounts"
                 className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400"
               >
                 <Plus className="h-3.5 w-3.5" />
-                Go to Accounts
+                {t('reconcile.goToAccounts')}
               </Link>
             </div>
           ) : (
@@ -404,12 +401,12 @@ export function ReconcilePage() {
               <table className="w-full min-w-[640px] text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-800/80 bg-slate-950/40 text-[11px] uppercase tracking-wider text-slate-400">
-                    <th className="px-4 py-2.5 font-medium">Account</th>
-                    <th className="px-4 py-2.5 font-medium">Type</th>
-                    <th className="px-4 py-2.5 text-right font-medium">System Balance</th>
-                    <th className="px-4 py-2.5 text-right font-medium">Base Equivalent</th>
-                    <th className="px-4 py-2.5 font-medium">Last Checkpoint</th>
-                    <th className="px-4 py-2.5 text-right font-medium">Action</th>
+                    <th className="px-4 py-2.5 font-medium">{t('common.account')}</th>
+                    <th className="px-4 py-2.5 font-medium">{t('common.type')}</th>
+                    <th className="px-4 py-2.5 text-right font-medium">{t('reconcile.colSystemBalance')}</th>
+                    <th className="px-4 py-2.5 text-right font-medium">{t('reconcile.colBaseEquivalent')}</th>
+                    <th className="px-4 py-2.5 font-medium">{t('reconcile.colLastCheckpoint')}</th>
+                    <th className="px-4 py-2.5 text-right font-medium">{t('common.action')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/70">
@@ -430,17 +427,27 @@ export function ReconcilePage() {
                       <tr key={acc.id} className="transition hover:bg-slate-900/80">
                         <td className="px-4 py-3 font-medium text-slate-100">{acc.name}</td>
                         <td className="px-4 py-3 text-slate-400">
-                          {ACCOUNT_TYPE_LABELS[acc.type]}
+                          {getAccountTypeLabel(acc.type, locale)}
                         </td>
                         <td className="px-4 py-3 text-right font-mono font-semibold text-slate-100">
                           <div>{formatAmount(sysBal, acc.precision, acc.currency_unit)}</div>
                           {(acc.type === 'bank' || acc.type === 'cash') &&
                             (reservedByAcc.get(acc.id) ?? 0) > 0 && (
                               <div className="mt-0.5 text-[10px] font-normal text-sky-300">
-                                Reserved: {formatAmount(reservedByAcc.get(acc.id) ?? 0, acc.precision, acc.currency_unit)}
+                                {t('accounts.reserved')}{' '}
+                                {formatAmount(
+                                  reservedByAcc.get(acc.id) ?? 0,
+                                  acc.precision,
+                                  acc.currency_unit,
+                                )}
                                 {' · '}
                                 <span className="text-slate-400">
-                                  Avail: {formatAmount(sysBal - (reservedByAcc.get(acc.id) ?? 0), acc.precision, acc.currency_unit)}
+                                  {t('reconcile.availShort')}{' '}
+                                  {formatAmount(
+                                    sysBal - (reservedByAcc.get(acc.id) ?? 0),
+                                    acc.precision,
+                                    acc.currency_unit,
+                                  )}
                                 </span>
                               </div>
                             )}
@@ -449,7 +456,7 @@ export function ReconcilePage() {
                           {isSameCurrency
                             ? '—'
                             : conv.missingRate || conv.converted === null
-                              ? 'Missing rate'
+                              ? t('common.missingRate')
                               : formatAmount(conv.converted, 2, baseCurrency)}
                         </td>
                         <td className="px-4 py-3">
@@ -469,7 +476,7 @@ export function ReconcilePage() {
                             className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/20"
                           >
                             <Scale className="h-3.5 w-3.5" />
-                            Reconcile
+                            {t('dashboard.reconcileBtn')}
                           </button>
                         </td>
                       </tr>
@@ -484,14 +491,14 @@ export function ReconcilePage() {
         {/* Checkpoint History */}
         <section className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/50">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 px-4 py-3">
-            <h3 className="text-sm font-semibold text-slate-100">Checkpoint History</h3>
+            <h3 className="text-sm font-semibold text-slate-100">{t('reconcile.historyTitle')}</h3>
             <select
-              aria-label="Filter history by account"
+              aria-label={t('reconcile.filterHistoryAria')}
               value={historyFilter}
               onChange={(e) => setHistoryFilter(e.target.value)}
               className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-emerald-500"
             >
-              <option value="all">All accounts</option>
+              <option value="all">{t('common.allAccounts')}</option>
               {accounts.map((acc) => (
                 <option key={acc.id} value={acc.id}>
                   {acc.name}
@@ -502,21 +509,21 @@ export function ReconcilePage() {
 
           {filteredHistory.length === 0 ? (
             <div className="px-6 py-10 text-center text-xs text-slate-500">
-              No reconciliation checkpoints recorded yet.
+              {t('reconcile.emptyHistory')}
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full min-w-[680px] text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-800/80 bg-slate-950/40 text-[11px] uppercase tracking-wider text-slate-400">
-                    <th className="px-4 py-2.5 font-medium">Date</th>
-                    <th className="px-4 py-2.5 font-medium">Account</th>
-                    <th className="px-4 py-2.5 text-right font-medium">System</th>
-                    <th className="px-4 py-2.5 text-right font-medium">Actual</th>
-                    <th className="px-4 py-2.5 text-right font-medium">Difference</th>
-                    <th className="px-4 py-2.5 font-medium">Result</th>
-                    <th className="px-4 py-2.5 font-medium">Note</th>
-                    <th className="px-4 py-2.5 text-right font-medium">Delete</th>
+                    <th className="px-4 py-2.5 font-medium">{t('common.date')}</th>
+                    <th className="px-4 py-2.5 font-medium">{t('common.account')}</th>
+                    <th className="px-4 py-2.5 text-right font-medium">{t('reconcile.colSystem')}</th>
+                    <th className="px-4 py-2.5 text-right font-medium">{t('common.actual')}</th>
+                    <th className="px-4 py-2.5 text-right font-medium">{t('common.difference')}</th>
+                    <th className="px-4 py-2.5 font-medium">{t('common.result')}</th>
+                    <th className="px-4 py-2.5 font-medium">{t('common.note')}</th>
+                    <th className="px-4 py-2.5 text-right font-medium">{t('common.delete')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/70">
@@ -536,7 +543,7 @@ export function ReconcilePage() {
                           {cp.reconciled_at.slice(0, 10)}
                         </td>
                         <td className="px-4 py-2.5 font-medium text-slate-100">
-                          {acc?.name ?? 'Deleted account'}
+                          {acc?.name ?? t('common.deletedAccount')}
                         </td>
                         <td className="px-4 py-2.5 text-right font-mono text-slate-400">
                           {formatAmount(cp.system_balance, prec, unit)}
@@ -560,17 +567,17 @@ export function ReconcilePage() {
                           {diffNum === 0 ? (
                             <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
                               <CheckCircle2 className="h-2.5 w-2.5" />
-                              Matched
+                              {t('reconcile.matched')}
                             </span>
                           ) : isValuation ? (
                             <span className="inline-flex items-center gap-1 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-[10px] font-medium text-indigo-300">
                               <TrendingUp className="h-2.5 w-2.5" />
-                              Valuation
+                              {t('txType.valuation')}
                             </span>
                           ) : (
                             <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-300">
                               <Scale className="h-2.5 w-2.5" />
-                              Adjustment
+                              {t('txType.adjustment')}
                             </span>
                           )}
                         </td>
@@ -581,7 +588,7 @@ export function ReconcilePage() {
                           <button
                             type="button"
                             onClick={() => void handleDeleteCheckpoint(cp)}
-                            aria-label="Delete reconciliation checkpoint"
+                            aria-label={t('reconcile.deleteCheckpointAria')}
                             className="rounded-lg p-1.5 text-slate-500 transition hover:bg-rose-500/15 hover:text-rose-300"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -613,16 +620,20 @@ export function ReconcilePage() {
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h1 id="reconcile-dialog-title" className="text-base font-semibold text-slate-100">
-                  Reconcile {selectedAccount.name}
+                  {t('reconcile.dialogTitle', { name: selectedAccount.name })}
                 </h1>
                 <p className="mt-0.5 text-xs text-slate-400">
-                  {ACCOUNT_TYPE_LABELS[selectedAccount.type]} · {selectedAccount.currency_unit.toUpperCase()} (up to {selectedAccount.precision} decimals)
+                  {t('reconcile.dialogSubtitle', {
+                    type: getAccountTypeLabel(selectedAccount.type, locale),
+                    unit: selectedAccount.currency_unit.toUpperCase(),
+                    precision: selectedAccount.precision,
+                  })}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={closeModal}
-                aria-label="Close reconciliation dialog"
+                aria-label={t('reconcile.closeDialogAria')}
                 className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
               >
                 <X className="h-4 w-4" />
@@ -631,7 +642,7 @@ export function ReconcilePage() {
 
             <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-xs">
               <div className="flex items-center justify-between">
-                <span className="text-slate-400">System Calculated Balance</span>
+                <span className="text-slate-400">{t('reconcile.systemCalculated')}</span>
                 <span className="font-mono font-semibold text-slate-100">
                   {formatAmount(
                     selectedSystemBalance,
@@ -647,7 +658,7 @@ export function ReconcilePage() {
                 htmlFor="actual-balance-input"
                 className="mb-1.5 block text-xs font-medium text-slate-300"
               >
-                Actual Real-World Balance ({selectedAccount.currency_unit.toUpperCase()})
+                {t('reconcile.actualLabel', { unit: selectedAccount.currency_unit.toUpperCase() })}
               </label>
               <input
                 ref={actualInputRef}
@@ -672,7 +683,7 @@ export function ReconcilePage() {
                 }`}
               >
                 <div className="flex items-center justify-between">
-                  <span>Difference (Actual − System)</span>
+                  <span>{t('reconcile.diffFormula')}</span>
                   <span className="font-mono text-sm font-semibold">
                     {diffPreview.difference > 0 ? '+' : ''}
                     {formatAmount(
@@ -684,8 +695,8 @@ export function ReconcilePage() {
                 </div>
                 <p className="mt-1.5 text-[11px] opacity-90">
                   {diffPreview.isZero
-                    ? 'Balances match! Confirming will save a reconciliation checkpoint with today’s timestamp.'
-                    : `To reconcile immediately, generate a ${autoAdjLabel} entry for the difference. It will not affect income/expense budget totals.`}
+                    ? t('reconcile.diffMatchedHint')
+                    : t('reconcile.diffAdjustmentHint', { label: autoAdjLabel })}
                 </p>
               </div>
             )}
@@ -696,7 +707,10 @@ export function ReconcilePage() {
                   htmlFor="manual-rate-input"
                   className="mb-1.5 block text-xs font-medium text-amber-300"
                 >
-                  Exchange Rate to Freeze (1 {selectedAccount.currency_unit.toUpperCase()} → {baseCurrency.toUpperCase()})
+                  {t('reconcile.freezeRateLabel', {
+                    from: selectedAccount.currency_unit.toUpperCase(),
+                    to: baseCurrency.toUpperCase(),
+                  })}
                 </label>
                 <input
                   id="manual-rate-input"
@@ -705,7 +719,7 @@ export function ReconcilePage() {
                   required
                   value={manualRateInput}
                   onChange={(e) => setManualRateInput(e.target.value)}
-                  placeholder="e.g. 6.96"
+                  placeholder="6.96"
                   className="w-full rounded-xl border border-amber-500/40 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 outline-none focus:border-amber-400"
                 />
               </div>
@@ -716,14 +730,14 @@ export function ReconcilePage() {
                 htmlFor="reconcile-note-input"
                 className="mb-1.5 block text-xs font-medium text-slate-300"
               >
-                Note (optional)
+                {t('common.noteOptional')}
               </label>
               <input
                 id="reconcile-note-input"
                 type="text"
                 value={noteInput}
                 onChange={(e) => setNoteInput(e.target.value)}
-                placeholder="e.g. Statement checked in mobile banking app"
+                placeholder={t('reconcile.notePlaceholder')}
                 className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 outline-none focus:border-emerald-500"
               />
             </div>
@@ -748,7 +762,7 @@ export function ReconcilePage() {
                   }}
                   className="mr-auto rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-200 transition hover:bg-slate-700"
                 >
-                  Add Missing Transaction
+                  {t('reconcile.addMissingTx')}
                 </button>
               )}
 
@@ -757,7 +771,7 @@ export function ReconcilePage() {
                 onClick={closeModal}
                 className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-300 transition hover:bg-slate-800"
               >
-                Cancel
+                {t('common.cancel')}
               </button>
 
               <button
@@ -766,8 +780,8 @@ export function ReconcilePage() {
                 className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50"
               >
                 {diffPreview?.isZero
-                  ? 'Confirm Reconciliation'
-                  : 'Generate Auto-Adjustment'}
+                  ? t('reconcile.confirmBtn')
+                  : t('reconcile.generateAdjBtn')}
               </button>
             </div>
           </form>

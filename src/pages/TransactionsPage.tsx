@@ -25,7 +25,7 @@ import { MonthlyCloseModal } from '../components/MonthlyCloseModal';
 import { useQuickAdd } from '../components/QuickAddContext';
 import { db } from '../db/database';
 import { softDeleteLocalRecord } from '../db/mutations';
-import { MONTH_LABELS_FULL } from '../domain/annualPlan';
+import { getMonthLabelFull } from '../domain/annualPlan';
 import { formatAmount, formatRatePreview } from '../domain/decimal';
 import { indexMonthlyClosesForYear } from '../domain/monthlyClose';
 import {
@@ -39,6 +39,7 @@ import {
   groupTransactions,
   type TransactionGroupBy,
 } from '../domain/transactions';
+import { useI18n } from '../i18n/I18nContext';
 import type { Transaction, TransactionType } from '../types/domain';
 
 type TypeFilter = 'all' | TransactionType;
@@ -58,6 +59,7 @@ function readStoredGroupBy(): TransactionGroupBy {
 
 export function TransactionsPage() {
   const { user } = useAuth();
+  const { t, locale } = useI18n();
   const baseCurrency = user?.base_currency ?? 'USD';
   const { openCreate, openEdit } = useQuickAdd();
 
@@ -157,11 +159,11 @@ export function TransactionsPage() {
       }
       return true;
     });
-  }, [monthTransactions, typeFilter, accountFilter, searchQuery, categories, accountById]);
+  }, [monthTransactions, typeFilter, accountFilter, searchQuery, categories, accountById, locale]);
 
   const transactionGroups = useMemo(
     () => groupTransactions(filteredTransactions, groupBy, { accounts, categories }),
-    [filteredTransactions, groupBy, accounts, categories],
+    [filteredTransactions, groupBy, accounts, categories, locale],
   );
 
   const viewScope = `${selectedYM.year}-${selectedYM.month}:${groupBy}`;
@@ -226,6 +228,7 @@ export function TransactionsPage() {
   }
 
   const defaultNewDate = `${String(selectedYM.year).padStart(4, '0')}-${String(selectedYM.month).padStart(2, '0')}-01`;
+  const selectedMonthName = getMonthLabelFull(selectedYM.month, locale);
 
   return (
     <AppLayout>
@@ -233,17 +236,15 @@ export function TransactionsPage() {
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-lg font-semibold text-slate-100">Transactions</h2>
+              <h2 className="text-lg font-semibold text-slate-100">{t('transactions.title')}</h2>
               {isSelectedMonthClosed && (
                 <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
                   <CalendarCheck2 className="h-3 w-3" />
-                  Closed
+                  {t('transactions.closedBadge')}
                 </span>
               )}
             </div>
-            <p className="mt-0.5 text-xs text-slate-400">
-              Track monthly income, expenses, neutral transfers, and goal-linked allocations with frozen historical rates.
-            </p>
+            <p className="mt-0.5 text-xs text-slate-400">{t('transactions.subtitle')}</p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -251,18 +252,18 @@ export function TransactionsPage() {
               <button
                 type="button"
                 onClick={() => shiftMonth(-1)}
-                aria-label="Previous month"
+                aria-label={t('common.previousMonth')}
                 className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
               <span className="min-w-[130px] px-2 text-center text-xs font-semibold text-slate-100">
-                {MONTH_LABELS_FULL[selectedYM.month - 1]} {selectedYM.year}
+                {selectedMonthName} {selectedYM.year}
               </span>
               <button
                 type="button"
                 onClick={() => shiftMonth(1)}
-                aria-label="Next month"
+                aria-label={t('common.nextMonth')}
                 className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
               >
                 <ChevronRight className="h-4 w-4" />
@@ -274,7 +275,7 @@ export function TransactionsPage() {
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-emerald-500/40 hover:text-emerald-300"
             >
               <Repeat className="h-3.5 w-3.5" />
-              Recurring Batch
+              {t('transactions.recurringBatch')}
             </Link>
 
             <button
@@ -287,7 +288,7 @@ export function TransactionsPage() {
               }`}
             >
               <CalendarCheck2 className="h-3.5 w-3.5" />
-              {isSelectedMonthClosed ? 'Closing Details' : 'Close Month'}
+              {isSelectedMonthClosed ? t('transactions.closingDetails') : t('transactions.closeMonth')}
             </button>
 
             <button
@@ -304,7 +305,7 @@ export function TransactionsPage() {
               className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400"
             >
               <Plus className="h-3.5 w-3.5" />
-              Add Transaction
+              {t('transactions.addTransaction')}
             </button>
           </div>
         </div>
@@ -315,7 +316,7 @@ export function TransactionsPage() {
             <button
               type="button"
               onClick={() => setNotice(null)}
-              aria-label="Dismiss notice"
+              aria-label={t('common.dismissNotice')}
               className="opacity-70 hover:opacity-100"
             >
               <X className="h-3.5 w-3.5" />
@@ -326,19 +327,19 @@ export function TransactionsPage() {
         {/* Monthly Summary Cards */}
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-            <p className="text-xs text-slate-400">Month Income</p>
+            <p className="text-xs text-slate-400">{t('transactions.monthIncome')}</p>
             <p className="mt-1 font-mono text-lg font-semibold text-emerald-300">
               {formatAmount(monthlySummary.income, 2, baseCurrency)}
             </p>
           </div>
           <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-            <p className="text-xs text-slate-400">Month Expenses</p>
+            <p className="text-xs text-slate-400">{t('transactions.monthExpenses')}</p>
             <p className="mt-1 font-mono text-lg font-semibold text-rose-300">
               {formatAmount(monthlySummary.expenses, 2, baseCurrency)}
             </p>
           </div>
           <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-            <p className="text-xs text-slate-400">Net Cashflow</p>
+            <p className="text-xs text-slate-400">{t('transactions.netCashflow')}</p>
             <p
               className={`mt-1 font-mono text-lg font-semibold ${
                 monthlySummary.net >= 0 ? 'text-emerald-300' : 'text-rose-300'
@@ -348,7 +349,7 @@ export function TransactionsPage() {
             </p>
           </div>
           <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-            <p className="text-xs text-slate-400">Goal Transfers</p>
+            <p className="text-xs text-slate-400">{t('transactions.goalTransfers')}</p>
             <p className="mt-1 font-mono text-lg font-semibold text-sky-300">
               {formatAmount(monthlySummary.goalTransfers, 2, baseCurrency)}
             </p>
@@ -363,32 +364,32 @@ export function TransactionsPage() {
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search note, category, or account..."
+              placeholder={t('transactions.searchPlaceholder')}
               className="w-full rounded-lg border border-slate-700 bg-slate-950 py-1.5 pr-3 pl-8 text-xs text-slate-100 outline-none focus:border-emerald-500"
             />
           </div>
 
           <select
-            aria-label="Filter by transaction type"
+            aria-label={t('transactions.filterTypeAria')}
             value={typeFilter}
             onChange={(e) => setTypeFilter(e.target.value as TypeFilter)}
             className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-emerald-500"
           >
-            <option value="all">All types</option>
-            <option value="expense">Expense</option>
-            <option value="income">Income</option>
-            <option value="transfer">Transfer</option>
-            <option value="adjustment">Adjustment</option>
-            <option value="valuation">Valuation</option>
+            <option value="all">{t('common.allTypes')}</option>
+            <option value="expense">{t('txType.expense')}</option>
+            <option value="income">{t('txType.income')}</option>
+            <option value="transfer">{t('txType.transfer')}</option>
+            <option value="adjustment">{t('txType.adjustment')}</option>
+            <option value="valuation">{t('txType.valuation')}</option>
           </select>
 
           <select
-            aria-label="Filter by account"
+            aria-label={t('transactions.filterAccountAria')}
             value={accountFilter}
             onChange={(e) => setAccountFilter(e.target.value)}
             className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-emerald-500"
           >
-            <option value="all">All accounts</option>
+            <option value="all">{t('common.allAccounts')}</option>
             {accounts.map((acc) => (
               <option key={acc.id} value={acc.id}>
                 {acc.name}
@@ -399,16 +400,16 @@ export function TransactionsPage() {
           <div className="relative inline-flex items-center">
             <Layers className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-slate-500" />
             <select
-              aria-label="Group transactions by"
+              aria-label={t('transactions.groupByAria')}
               value={groupBy}
               onChange={(e) => handleGroupByChange(e.target.value as TransactionGroupBy)}
               className="rounded-lg border border-slate-700 bg-slate-950 py-1.5 pr-2.5 pl-8 text-xs text-slate-200 outline-none focus:border-emerald-500"
             >
-              <option value="day">Group: Day</option>
-              <option value="week">Group: Week</option>
-              <option value="category">Group: Category</option>
-              <option value="account">Group: Account</option>
-              <option value="none">No grouping</option>
+              <option value="day">{t('transactions.groupDay')}</option>
+              <option value="week">{t('transactions.groupWeek')}</option>
+              <option value="category">{t('transactions.groupCategory')}</option>
+              <option value="account">{t('transactions.groupAccount')}</option>
+              <option value="none">{t('transactions.groupNone')}</option>
             </select>
           </div>
         </div>
@@ -418,11 +419,9 @@ export function TransactionsPage() {
           {filteredTransactions.length === 0 ? (
             <div className="px-6 py-12 text-center">
               <p className="text-sm font-medium text-slate-300">
-                No transactions for {MONTH_LABELS_FULL[selectedYM.month - 1]} {selectedYM.year}
+                {t('transactions.emptyTitle', { month: selectedMonthName, year: selectedYM.year })}
               </p>
-              <p className="mt-1 text-xs text-slate-500">
-                Tap the floating + button or confirm recurring templates to log activity.
-              </p>
+              <p className="mt-1 text-xs text-slate-500">{t('transactions.emptySubtitle')}</p>
             </div>
           ) : (() => {
             const renderTransactionRow = (tx: Transaction) => {
@@ -483,13 +482,13 @@ export function TransactionsPage() {
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="truncate text-sm font-medium text-slate-100">
                           {isAdjustment
-                            ? 'Reconciliation Adjustment'
+                            ? t('transactions.reconciliationAdjustment')
                             : isValuation
-                              ? 'Valuation / Gain-Loss'
+                              ? t('transactions.valuationGainLoss')
                               : isTransfer
                                 ? tx.category_id
                                   ? formatCategoryPath(tx.category_id, categories)
-                                  : 'Neutral Transfer'
+                                  : t('transactions.neutralTransfer')
                                 : formatCategoryPath(tx.category_id, categories)}
                         </span>
                         {(isAdjustment || isValuation) && (
@@ -500,16 +499,16 @@ export function TransactionsPage() {
                                 : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
                             }`}
                           >
-                            {isValuation ? 'Valuation' : 'Adjustment'}
+                            {isValuation ? t('txType.valuation') : t('txType.adjustment')}
                           </span>
                         )}
                         {tx.recurring_template_id && (
                           <span
-                            title="Generated from recurring template"
+                            title={t('transactions.recurringTitle')}
                             className="inline-flex items-center gap-1 rounded-full border border-violet-500/30 bg-violet-500/10 px-1.5 py-0.5 text-[10px] font-medium text-violet-300"
                           >
                             <Repeat className="h-2.5 w-2.5" />
-                            Recurring
+                            {t('transactions.recurringBadge')}
                           </span>
                         )}
                         {isTransfer && tx.implicit_rate && fromAcc && toAcc && (
@@ -528,12 +527,12 @@ export function TransactionsPage() {
                           {timestampText}
                         </span>
                         <span>
-                          {fromAcc?.name ?? 'Deleted account'}
+                          {fromAcc?.name ?? t('common.deletedAccount')}
                           {isTransfer && toAcc ? ` → ${toAcc.name}` : ''}
                         </span>
                         {tx.debt_component && (
                           <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium capitalize text-amber-300">
-                            Debt · {tx.debt_component}
+                            {t('transactions.debtComponent', { component: tx.debt_component })}
                           </span>
                         )}
                         {tx.note && <span className="text-slate-500">· {tx.note}</span>}
@@ -587,7 +586,7 @@ export function TransactionsPage() {
                         )}
                       {showBaseEquivalent && (
                         <p className="font-mono text-[11px] text-slate-500">
-                          ≈ {formatAmount(baseAmount, 2, baseCurrency)} (frozen)
+                          ≈ {formatAmount(baseAmount, 2, baseCurrency)} {t('transactions.frozenSuffix')}
                         </p>
                       )}
                     </div>
@@ -597,7 +596,7 @@ export function TransactionsPage() {
                         <button
                           type="button"
                           onClick={() => openEdit(tx)}
-                          aria-label="Edit transaction"
+                          aria-label={t('transactions.editAria')}
                           className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
                         >
                           <Pencil className="h-3.5 w-3.5" />
@@ -606,7 +605,7 @@ export function TransactionsPage() {
                       <button
                         type="button"
                         onClick={() => void handleDelete(tx)}
-                        aria-label="Delete transaction"
+                        aria-label={t('transactions.deleteAria')}
                         className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-500/15 hover:text-rose-300"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -617,13 +616,17 @@ export function TransactionsPage() {
               );
             };
 
+            const txCountLabel = t(
+              filteredTransactions.length === 1 ? 'transactions.countOne' : 'transactions.countMany',
+              { count: filteredTransactions.length },
+            );
+
             if (groupBy === 'none') {
               return (
                 <>
                   <div className="flex items-center justify-between border-b border-slate-800/80 bg-slate-950/40 px-4 py-2 text-[11px] text-slate-400">
                     <span>
-                      {filteredTransactions.length}{' '}
-                      {filteredTransactions.length === 1 ? 'transaction' : 'transactions'} · Most recent first
+                      {txCountLabel} · {t('transactions.mostRecentFirst')}
                     </span>
                   </div>
                   <ul className="divide-y divide-slate-800/70">
@@ -633,14 +636,19 @@ export function TransactionsPage() {
               );
             }
 
+            const groupCountLabel = t(
+              transactionGroups.length === 1 ? 'transactions.groupOne' : 'transactions.groupMany',
+              { count: transactionGroups.length },
+            );
+
             return (
-              <section aria-label="Grouped transactions">
+              <section aria-label={t('transactions.groupedAria')}>
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-slate-950/40 px-4 py-2 text-[11px] text-slate-400">
                   <span>
-                    {filteredTransactions.length}{' '}
-                    {filteredTransactions.length === 1 ? 'transaction' : 'transactions'} in{' '}
-                    {transactionGroups.length}{' '}
-                    {transactionGroups.length === 1 ? 'group' : 'groups'} · Most recent first
+                    {t('transactions.groupedSummary', {
+                      txLabel: txCountLabel,
+                      groupLabel: groupCountLabel,
+                    })}
                   </span>
                   {transactionGroups.length > 1 && (
                     <button
@@ -649,7 +657,7 @@ export function TransactionsPage() {
                       aria-expanded={allGroupsOpen}
                       className="rounded-md px-2 py-1 text-[11px] font-medium text-slate-300 transition hover:bg-slate-800 hover:text-slate-100"
                     >
-                      {allGroupsOpen ? 'Collapse all' : 'Expand all'}
+                      {allGroupsOpen ? t('transactions.collapseAll') : t('transactions.expandAll')}
                     </button>
                   )}
                 </div>
@@ -700,7 +708,9 @@ export function TransactionsPage() {
                             )}
                             {hasOnlyTransfers && (
                               <span className="text-sky-300">
-                                {formatAmount(group.transfers, 2, baseCurrency)} transfer
+                                {t('transactions.transferSummary', {
+                                  amount: formatAmount(group.transfers, 2, baseCurrency),
+                                })}
                               </span>
                             )}
                           </span>

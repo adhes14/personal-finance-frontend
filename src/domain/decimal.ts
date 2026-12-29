@@ -1,3 +1,4 @@
+import { getIntlLocale, t } from '../i18n';
 import type { ExchangeRate } from '../types/domain';
 
 export interface DecimalValidationOptions {
@@ -22,31 +23,33 @@ export function validateDecimalInput(
   const { allowNegative = true, allowZero = true } = options;
   const trimmed = raw.trim().replace(/,/g, '');
   if (!trimmed) {
-    return 'Enter a valid number.';
+    return t('validation.invalidNumber');
   }
 
   const pattern = allowNegative ? /^-?\d+(?:\.\d+)?$/ : /^\d+(?:\.\d+)?$/;
   if (!pattern.test(trimmed)) {
-    return allowNegative ? 'Use digits with an optional decimal point.' : 'Enter a non-negative number.';
+    return allowNegative
+      ? t('validation.digitsOptionalDecimal')
+      : t('validation.nonNegativeNumber');
   }
 
   const maxDec = clampPrecision(maxDecimals);
   const parts = trimmed.split('.');
   if (parts[1] && parts[1].length > maxDec) {
     return maxDec === 0
-      ? 'This unit allows whole numbers only (0 decimal places).'
-      : `Maximum ${maxDec} decimal ${maxDec === 1 ? 'place' : 'places'} allowed.`;
+      ? t('validation.wholeNumbersOnly')
+      : t(maxDec === 1 ? 'validation.maxDecimalsOne' : 'validation.maxDecimalsMany', { max: maxDec });
   }
 
   const numeric = Number(trimmed);
   if (!Number.isFinite(numeric)) {
-    return 'Number is out of range.';
+    return t('validation.outOfRange');
   }
   if (!allowZero && numeric === 0) {
-    return 'Value must be greater than zero.';
+    return t('validation.mustBePositive');
   }
   if (!allowNegative && numeric < 0) {
-    return 'Value cannot be negative.';
+    return t('validation.cannotBeNegative');
   }
 
   return null;
@@ -68,14 +71,15 @@ export function normalizeDecimalString(raw: string, precision: number): string {
 }
 
 /**
- * Formats a numeric string or number with grouping separators and exact precision.
+ * Formats a numeric string or number with grouping separators and exact precision
+ * using the active UI locale.
  */
 export function formatAmount(value: string | number, precision: number, unit?: string): string {
   const maxDec = clampPrecision(precision);
   const numeric = typeof value === 'number' ? value : Number(String(value).replace(/,/g, ''));
   const safe = Number.isFinite(numeric) ? (Object.is(numeric, -0) ? 0 : numeric) : 0;
 
-  const formatted = new Intl.NumberFormat('en-US', {
+  const formatted = new Intl.NumberFormat(getIntlLocale(), {
     minimumFractionDigits: maxDec,
     maximumFractionDigits: maxDec,
   }).format(safe);
@@ -86,7 +90,7 @@ export function formatAmount(value: string | number, precision: number, unit?: s
 export function formatRatePreview(rate: number): string {
   if (!Number.isFinite(rate) || rate <= 0) return '—';
   const maxFrac = rate >= 100 ? 4 : rate >= 1 ? 6 : 8;
-  return new Intl.NumberFormat('en-US', {
+  return new Intl.NumberFormat(getIntlLocale(), {
     minimumFractionDigits: 2,
     maximumFractionDigits: maxFrac,
   }).format(rate);

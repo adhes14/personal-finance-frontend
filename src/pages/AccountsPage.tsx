@@ -20,6 +20,9 @@ import {
   ACCOUNT_TYPE_META,
   ACCOUNT_TYPES_ORDERED,
   ALL_CURRENCY_PRESETS,
+  getAccountTypeDescription,
+  getAccountTypeLabel,
+  getCurrencyLabel,
   getDefaultPrecisionForUnit,
 } from '../domain/currencies';
 import {
@@ -31,6 +34,7 @@ import {
 } from '../domain/decimal';
 import { computeReservedSavingsByAccount } from '../domain/monthlyClose';
 import { computeAccountBalances } from '../domain/transactions';
+import { useI18n } from '../i18n/I18nContext';
 import type { Account, AccountType } from '../types/domain';
 
 type TypeFilter = 'all' | AccountType;
@@ -60,6 +64,7 @@ function makeDefaultForm(baseCurrency: string): AccountFormState {
 
 export function AccountsPage() {
   const { user } = useAuth();
+  const { t, locale } = useI18n();
   const baseCurrency = user?.base_currency ?? 'USD';
 
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
@@ -196,7 +201,7 @@ export function AccountsPage() {
 
     const name = form.name.trim();
     if (!name) {
-      setFormError('Account name is required.');
+      setFormError(t('accounts.errNameRequired'));
       return;
     }
 
@@ -207,7 +212,7 @@ export function AccountsPage() {
       .toUpperCase();
 
     if (!/^[A-Z0-9_-]{2,10}$/.test(resolvedUnit)) {
-      setFormError('Currency or asset unit must be 2 to 10 characters (A-Z, 0-9, -, _).');
+      setFormError(t('accounts.errUnitFormat'));
       return;
     }
 
@@ -252,13 +257,11 @@ export function AccountsPage() {
       await saveLocalRecord('accounts', record);
       setNotice({
         kind: 'info',
-        text: editingAccount
-          ? `Updated account "${name}". Changes queued for sync.`
-          : `Created account "${name}". Changes queued for sync.`,
+        text: t(editingAccount ? 'accounts.noticeUpdated' : 'accounts.noticeCreated', { name }),
       });
       closeModal();
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Failed to save account.');
+      setFormError(err instanceof Error ? err.message : t('accounts.errSaveFailed'));
     } finally {
       setSaving(false);
     }
@@ -268,9 +271,9 @@ export function AccountsPage() {
     await saveLocalRecord('accounts', { ...account, is_archived: !account.is_archived });
     setNotice({
       kind: 'info',
-      text: account.is_archived
-        ? `Restored account "${account.name}".`
-        : `Archived account "${account.name}".`,
+      text: t(account.is_archived ? 'accounts.noticeRestored' : 'accounts.noticeArchived', {
+        name: account.name,
+      }),
     });
   }
 
@@ -279,12 +282,12 @@ export function AccountsPage() {
     if (result === 'archived') {
       setNotice({
         kind: 'warning',
-        text: `"${account.name}" has existing transactions or reconciliations, so it was archived instead of deleted to preserve history.`,
+        text: t('accounts.noticeAutoArchived', { name: account.name }),
       });
     } else if (result === 'deleted') {
       setNotice({
         kind: 'info',
-        text: `Deleted account "${account.name}".`,
+        text: t('accounts.noticeDeleted', { name: account.name }),
       });
     }
   }
@@ -294,10 +297,8 @@ export function AccountsPage() {
       <div className="space-y-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h2 className="text-xl font-semibold text-slate-100">Accounts &amp; Assets</h2>
-            <p className="mt-1 text-sm text-slate-400">
-              Manage fiat accounts, savings, debt liabilities, and investment/crypto holdings with up to 8 decimals.
-            </p>
+            <h2 className="text-xl font-semibold text-slate-100">{t('accounts.title')}</h2>
+            <p className="mt-1 text-sm text-slate-400">{t('accounts.subtitle')}</p>
           </div>
           <button
             type="button"
@@ -305,25 +306,25 @@ export function AccountsPage() {
             className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400"
           >
             <Plus className="h-4 w-4" />
-            New Account
+            {t('accounts.newAccount')}
           </button>
         </div>
 
         <section className="grid gap-3 sm:grid-cols-3">
           <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-            <p className="text-xs text-slate-400">Total Assets ({baseCurrency})</p>
+            <p className="text-xs text-slate-400">{t('accounts.totalAssets', { base: baseCurrency })}</p>
             <p className="mt-1 font-mono text-lg font-semibold text-emerald-300">
               {formatAmount(summary.assets, 2, baseCurrency)}
             </p>
           </div>
           <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-            <p className="text-xs text-slate-400">Total Debt ({baseCurrency})</p>
+            <p className="text-xs text-slate-400">{t('accounts.totalDebt', { base: baseCurrency })}</p>
             <p className="mt-1 font-mono text-lg font-semibold text-rose-300">
               {formatAmount(summary.debt, 2, baseCurrency)}
             </p>
           </div>
           <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-            <p className="text-xs text-slate-400">Estimated Net Worth ({baseCurrency})</p>
+            <p className="text-xs text-slate-400">{t('accounts.netWorth', { base: baseCurrency })}</p>
             <p className="mt-1 font-mono text-lg font-semibold text-slate-100">
               {formatAmount(summary.netWorth, 2, baseCurrency)}
             </p>
@@ -335,15 +336,16 @@ export function AccountsPage() {
             <div className="flex items-center gap-2">
               <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
               <span>
-                No exchange rate found to <strong>{baseCurrency}</strong> for:{' '}
-                <strong>{summary.missingUnits.join(', ')}</strong>. Consolidated totals exclude those accounts until you add a rate.
+                {t('accounts.missingRatesPrefix')} <strong>{baseCurrency}</strong>{' '}
+                {t('accounts.missingRatesFor')} <strong>{summary.missingUnits.join(', ')}</strong>.{' '}
+                {t('accounts.missingRatesSuffix')}
               </span>
             </div>
             <Link
               to="/currencies"
               className="font-semibold text-amber-300 underline decoration-amber-400/50 underline-offset-2 hover:text-amber-200"
             >
-              Configure rates
+              {t('accounts.configureRates')}
             </Link>
           </div>
         )}
@@ -361,7 +363,7 @@ export function AccountsPage() {
               type="button"
               onClick={() => setNotice(null)}
               className="rounded p-0.5 hover:bg-white/10"
-              aria-label="Dismiss notice"
+              aria-label={t('common.dismissNotice')}
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -379,24 +381,24 @@ export function AccountsPage() {
                   : 'border border-slate-800 bg-slate-900/60 text-slate-400 hover:text-slate-100'
               }`}
             >
-              All ({showArchived ? allAccounts.length : summary.activeCount})
+              {t('common.all')} ({showArchived ? allAccounts.length : summary.activeCount})
             </button>
-            {ACCOUNT_TYPES_ORDERED.map((t) => {
+            {ACCOUNT_TYPES_ORDERED.map((acctType) => {
               const count = allAccounts.filter(
-                (a) => a.type === t && (showArchived ? true : !a.is_archived),
+                (a) => a.type === acctType && (showArchived ? true : !a.is_archived),
               ).length;
               return (
                 <button
-                  key={t}
+                  key={acctType}
                   type="button"
-                  onClick={() => setTypeFilter(t)}
+                  onClick={() => setTypeFilter(acctType)}
                   className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                    typeFilter === t
+                    typeFilter === acctType
                       ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-inset ring-emerald-500/30'
                       : 'border border-slate-800 bg-slate-900/60 text-slate-400 hover:text-slate-100'
                   }`}
                 >
-                  {ACCOUNT_TYPE_META[t].label} ({count})
+                  {getAccountTypeLabel(acctType, locale)} ({count})
                 </button>
               );
             })}
@@ -409,18 +411,16 @@ export function AccountsPage() {
               onChange={(e) => setShowArchived(e.target.checked)}
               className="rounded border-slate-700 bg-slate-900 accent-emerald-500"
             />
-            Show archived ({summary.archivedCount})
+            {t('common.showArchived', { count: summary.archivedCount })}
           </label>
         </div>
 
         {filteredAccounts.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 px-6 py-12 text-center">
             <Wallet className="mx-auto h-8 w-8 text-slate-600" />
-            <h3 className="mt-3 text-sm font-semibold text-slate-200">No accounts found</h3>
+            <h3 className="mt-3 text-sm font-semibold text-slate-200">{t('accounts.emptyTitle')}</h3>
             <p className="mt-1 text-xs text-slate-400">
-              {allAccounts.length === 0
-                ? 'Create your first Cash, Bank, Savings, Investment, or Debt account to get started.'
-                : 'No accounts match the current filter.'}
+              {allAccounts.length === 0 ? t('accounts.emptyFirst') : t('accounts.emptyFiltered')}
             </p>
             <button
               type="button"
@@ -428,7 +428,7 @@ export function AccountsPage() {
               className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400"
             >
               <Plus className="h-3.5 w-3.5" />
-              Add Account
+              {t('accounts.addAccount')}
             </button>
           </div>
         ) : (
@@ -464,17 +464,19 @@ export function AccountsPage() {
                         <span
                           className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-medium ${meta.badgeClass}`}
                         >
-                          {meta.label}
+                          {getAccountTypeLabel(account.type, locale)}
                         </span>
                         {account.is_archived && (
                           <span className="inline-flex items-center rounded-full border border-slate-600 bg-slate-800 px-2 py-0.5 text-[10px] font-medium text-slate-300">
-                            Archived
+                            {t('common.archived')}
                           </span>
                         )}
                       </div>
                       <p className="mt-1 text-[11px] text-slate-500">
-                        Unit: <span className="font-mono text-slate-300">{account.currency_unit}</span> · Precision:{' '}
-                        {account.precision} {account.precision === 1 ? 'decimal' : 'decimals'}
+                        {t('accounts.unitPrecision')}{' '}
+                        <span className="font-mono text-slate-300">{account.currency_unit}</span> ·{' '}
+                        {t('accounts.precisionLabel')} {account.precision}{' '}
+                        {account.precision === 1 ? t('common.decimal') : t('common.decimals')}
                       </p>
                     </div>
 
@@ -483,8 +485,8 @@ export function AccountsPage() {
                         type="button"
                         onClick={() => openEditModal(account)}
                         className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
-                        title="Edit account"
-                        aria-label={`Edit ${account.name}`}
+                        title={t('accounts.editTooltip')}
+                        aria-label={t('common.editItem', { name: account.name })}
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </button>
@@ -492,8 +494,15 @@ export function AccountsPage() {
                         type="button"
                         onClick={() => void handleToggleArchive(account)}
                         className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-amber-300"
-                        title={account.is_archived ? 'Restore account' : 'Archive account'}
-                        aria-label={account.is_archived ? `Restore ${account.name}` : `Archive ${account.name}`}
+                        title={
+                          account.is_archived
+                            ? t('accounts.restoreTooltip')
+                            : t('accounts.archiveTooltip')
+                        }
+                        aria-label={t(
+                          account.is_archived ? 'common.restoreItem' : 'common.archiveItem',
+                          { name: account.name },
+                        )}
                       >
                         {account.is_archived ? (
                           <ArchiveRestore className="h-3.5 w-3.5" />
@@ -505,8 +514,8 @@ export function AccountsPage() {
                         type="button"
                         onClick={() => void handleDelete(account)}
                         className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-500/10 hover:text-rose-400"
-                        title="Delete account (auto-archives if referenced)"
-                        aria-label={`Delete ${account.name}`}
+                        title={t('accounts.deleteTooltip')}
+                        aria-label={t('common.deleteItem', { name: account.name })}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -515,36 +524,53 @@ export function AccountsPage() {
 
                   <div className="mt-4 flex flex-wrap items-end justify-between gap-2 border-t border-slate-800/80 pt-3">
                     <div>
-                      <p className="text-[11px] text-slate-500">Current Balance</p>
+                      <p className="text-[11px] text-slate-500">{t('accounts.currentBalance')}</p>
                       <p className="font-mono text-base font-semibold text-slate-100">
                         {formatAmount(currentBalance, account.precision, account.currency_unit)}
                       </p>
                       {(account.type === 'bank' || account.type === 'cash') &&
                         (reservedByAcc.get(account.id) ?? 0) > 0 && (
                           <p className="mt-1 font-mono text-[10px] text-sky-300">
-                            Reserved: {formatAmount(reservedByAcc.get(account.id) ?? 0, account.precision, account.currency_unit)}
+                            {t('accounts.reserved')}{' '}
+                            {formatAmount(
+                              reservedByAcc.get(account.id) ?? 0,
+                              account.precision,
+                              account.currency_unit,
+                            )}
                             {' · '}
                             <span className="text-slate-300">
-                              Available: {formatAmount(currentBalance - (reservedByAcc.get(account.id) ?? 0), account.precision, account.currency_unit)}
+                              {t('accounts.available')}{' '}
+                              {formatAmount(
+                                currentBalance - (reservedByAcc.get(account.id) ?? 0),
+                                account.precision,
+                                account.currency_unit,
+                              )}
                             </span>
                           </p>
                         )}
                       {hasTxDelta && (
                         <p className="font-mono text-[10px] text-slate-500">
-                          Initial: {formatAmount(account.initial_balance, account.precision, account.currency_unit)}
+                          {t('accounts.initial')}{' '}
+                          {formatAmount(
+                            account.initial_balance,
+                            account.precision,
+                            account.currency_unit,
+                          )}
                         </p>
                       )}
                     </div>
 
                     {!isBase && (
                       <div className="text-right">
-                        <p className="text-[11px] text-slate-500">{baseCurrency} Equivalent</p>
+                        <p className="text-[11px] text-slate-500">
+                          {t('accounts.baseEquivalent', { base: baseCurrency })}
+                        </p>
                         {conv.missingRate || conv.converted === null ? (
                           <Link
                             to="/currencies"
                             className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-300 hover:bg-amber-500/20"
                           >
-                            No rate
+                            {t('common.noRate')}
                           </Link>
                         ) : (
                           <p className="font-mono text-sm font-medium text-slate-300">
@@ -571,13 +597,13 @@ export function AccountsPage() {
           <div className="w-full max-w-lg rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-2xl">
             <div className="mb-4 flex items-center justify-between">
               <h3 id="account-modal-title" className="text-base font-semibold text-slate-100">
-                {editingAccount ? 'Edit Account' : 'Create Account'}
+                {editingAccount ? t('accounts.editTitle') : t('accounts.createTitle')}
               </h3>
               <button
                 type="button"
                 onClick={closeModal}
                 className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
-                aria-label="Close modal"
+                aria-label={t('common.closeModal')}
               >
                 <X className="h-4 w-4" />
               </button>
@@ -592,7 +618,7 @@ export function AccountsPage() {
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
                 <label htmlFor="acct-name" className="mb-1 block text-xs font-medium text-slate-300">
-                  Account Name
+                  {t('accounts.nameLabel')}
                 </label>
                 <input
                   id="acct-name"
@@ -600,14 +626,14 @@ export function AccountsPage() {
                   required
                   value={form.name}
                   onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}
-                  placeholder="e.g. Main Checking, Hardware Wallet BTC"
+                  placeholder={t('accounts.namePlaceholder')}
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
                 />
               </div>
 
               <div>
                 <label htmlFor="acct-type" className="mb-1 block text-xs font-medium text-slate-300">
-                  Account Type
+                  {t('accounts.typeLabel')}
                 </label>
                 <select
                   id="acct-type"
@@ -615,9 +641,9 @@ export function AccountsPage() {
                   onChange={(e) => setForm((prev) => ({ ...prev, type: e.target.value as AccountType }))}
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
                 >
-                  {ACCOUNT_TYPES_ORDERED.map((t) => (
-                    <option key={t} value={t}>
-                      {ACCOUNT_TYPE_META[t].label} — {ACCOUNT_TYPE_META[t].description}
+                  {ACCOUNT_TYPES_ORDERED.map((acctType) => (
+                    <option key={acctType} value={acctType}>
+                      {getAccountTypeLabel(acctType, locale)} — {getAccountTypeDescription(acctType, locale)}
                     </option>
                   ))}
                 </select>
@@ -626,7 +652,7 @@ export function AccountsPage() {
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
                   <label htmlFor="acct-unit" className="mb-1 block text-xs font-medium text-slate-300">
-                    Currency / Asset Unit
+                    {t('accounts.unitLabel')}
                   </label>
                   <select
                     id="acct-unit"
@@ -634,27 +660,27 @@ export function AccountsPage() {
                     onChange={(e) => handlePresetChange(e.target.value)}
                     className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
                   >
-                    <optgroup label="Fiat Currencies">
+                    <optgroup label={t('accounts.fiatGroup')}>
                       {ALL_CURRENCY_PRESETS.filter((c) => c.kind === 'fiat').map((c) => (
                         <option key={c.code} value={c.code}>
-                          {c.code} — {c.label}
+                          {c.code} — {getCurrencyLabel(c.code, locale)}
                         </option>
                       ))}
                     </optgroup>
-                    <optgroup label="Crypto / Assets">
+                    <optgroup label={t('accounts.assetGroup')}>
                       {ALL_CURRENCY_PRESETS.filter((c) => c.kind === 'asset').map((c) => (
                         <option key={c.code} value={c.code}>
-                          {c.code} — {c.label}
+                          {c.code} — {getCurrencyLabel(c.code, locale)}
                         </option>
                       ))}
                     </optgroup>
-                    <option value={CUSTOM_UNIT_OPTION}>Custom ticker / unit...</option>
+                    <option value={CUSTOM_UNIT_OPTION}>{t('accounts.customUnitOption')}</option>
                   </select>
                 </div>
 
                 <div>
                   <label htmlFor="acct-precision" className="mb-1 block text-xs font-medium text-slate-300">
-                    Decimal Precision (0–8)
+                    {t('accounts.precisionInputLabel')}
                   </label>
                   <input
                     id="acct-precision"
@@ -677,7 +703,7 @@ export function AccountsPage() {
               {form.unitPreset === CUSTOM_UNIT_OPTION && (
                 <div>
                   <label htmlFor="acct-custom-unit" className="mb-1 block text-xs font-medium text-slate-300">
-                    Custom Unit Code
+                    {t('accounts.customUnitLabel')}
                   </label>
                   <input
                     id="acct-custom-unit"
@@ -688,7 +714,7 @@ export function AccountsPage() {
                     onChange={(e) =>
                       setForm((prev) => ({ ...prev, customUnit: e.target.value.toUpperCase() }))
                     }
-                    placeholder="e.g. VOO, AAPL, GOLD"
+                    placeholder={t('accounts.customUnitPlaceholder')}
                     className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm uppercase text-slate-100 outline-none focus:border-emerald-500"
                   />
                 </div>
@@ -696,7 +722,7 @@ export function AccountsPage() {
 
               <div>
                 <label htmlFor="acct-balance" className="mb-1 block text-xs font-medium text-slate-300">
-                  Initial Balance
+                  {t('accounts.initialBalanceLabel')}
                 </label>
                 <input
                   id="acct-balance"
@@ -709,8 +735,14 @@ export function AccountsPage() {
                 />
                 <p className="mt-1 text-[11px] text-slate-500">
                   {form.type === 'debt'
-                    ? 'Enter your current balance owed (positive reduces Net Worth; negative reflects overpayment/credit).'
-                    : `Supports up to ${form.precision} decimal ${form.precision === 1 ? 'place' : 'places'}.`}
+                    ? t('accounts.debtBalanceHint')
+                    : t('accounts.decimalHint', {
+                        count: form.precision,
+                        unit:
+                          form.precision === 1
+                            ? t('common.decimalPlace')
+                            : t('common.decimalPlaces'),
+                      })}
                 </p>
               </div>
 
@@ -720,14 +752,18 @@ export function AccountsPage() {
                   onClick={closeModal}
                   className="rounded-lg border border-slate-700 bg-slate-950 px-4 py-2 text-xs font-medium text-slate-300 transition hover:bg-slate-800"
                 >
-                  Cancel
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
                   className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-60"
                 >
-                  {saving ? 'Saving...' : editingAccount ? 'Save Changes' : 'Create Account'}
+                  {saving
+                    ? t('common.saving')
+                    : editingAccount
+                      ? t('common.saveChanges')
+                      : t('accounts.createTitle')}
                 </button>
               </div>
             </form>

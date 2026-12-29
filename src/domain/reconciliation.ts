@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import type {
   Account,
   AccountType,
@@ -32,7 +33,9 @@ export function getAutoAdjustmentType(accountType: AccountType): AutoAdjustmentT
 }
 
 export function getAutoAdjustmentLabel(type: AutoAdjustmentType): string {
-  return type === 'valuation' ? 'Valuation / Capital Gain-Loss' : 'Reconciliation Adjustment';
+  return type === 'valuation'
+    ? t('reconciliation.autoValuationLabel')
+    : t('reconciliation.autoAdjustmentLabel');
 }
 
 /**
@@ -104,7 +107,7 @@ export function buildReconciliationRecords(
     allowZero: true,
   });
   if (valErr) {
-    return { error: `Actual balance: ${valErr}` };
+    return { error: t('reconciliation.errActualBalance', { error: valErr }) };
   }
 
   const normalizedActual = normalizeDecimalString(actualBalanceInput, account.precision);
@@ -115,8 +118,7 @@ export function buildReconciliationRecords(
 
   if (!diffResult.isZero && !generateAutoAdjustment) {
     return {
-      error:
-        'There is a balance difference. Add the missing transactions or choose Generate Auto-Adjustment.',
+      error: t('reconciliation.errNeedAdjustment'),
     };
   }
 
@@ -136,7 +138,7 @@ export function buildReconciliationRecords(
         allowZero: false,
       });
       if (rateErr) {
-        return { error: `Exchange rate: ${rateErr}` };
+        return { error: t('reconciliation.errRate', { error: rateErr }) };
       }
       frozenRate = normalizeDecimalString(manualFrozenRate, 8);
     } else if (unit === base) {
@@ -145,7 +147,7 @@ export function buildReconciliationRecords(
       const resolved = resolveExchangeRate(unit, base, exchangeRates);
       if (resolved.rate === null) {
         return {
-          error: `No exchange rate found for ${unit} → ${base}. Enter a rate manually to freeze for the adjustment entry.`,
+          error: t('reconciliation.errMissingRate', { from: unit, to: base }),
         };
       }
       frozenRate = normalizeDecimalString(String(resolved.rate), 8);
@@ -154,8 +156,8 @@ export function buildReconciliationRecords(
     const adjType = getAutoAdjustmentType(account.type);
     const defaultNote =
       adjType === 'valuation'
-        ? `Valuation adjustment (${account.name})`
-        : `Reconciliation adjustment (${account.name})`;
+        ? t('reconciliation.defaultValuationNote', { account: account.name })
+        : t('reconciliation.defaultAdjustmentNote', { account: account.name });
 
     adjustmentTransaction = {
       id: crypto.randomUUID(),
@@ -232,12 +234,12 @@ export function getReconciliationHealth(
   now: Date = new Date(),
 ): ReconciliationHealthInfo {
   if (!lastReconciledAt) {
-    return { status: 'never', daysSince: null, label: 'Never reconciled' };
+    return { status: 'never', daysSince: null, label: t('reconciliation.healthNever') };
   }
 
   const parsedMs = Date.parse(lastReconciledAt);
   if (Number.isNaN(parsedMs)) {
-    return { status: 'never', daysSince: null, label: 'Never reconciled' };
+    return { status: 'never', daysSince: null, label: t('reconciliation.healthNever') };
   }
 
   const diffMs = Math.max(0, now.getTime() - parsedMs);
@@ -247,19 +249,22 @@ export function getReconciliationHealth(
     return {
       status: 'fresh',
       daysSince,
-      label: daysSince === 0 ? 'Reconciled today' : `${daysSince}d ago`,
+      label:
+        daysSince === 0
+          ? t('reconciliation.healthToday')
+          : t('reconciliation.healthDaysAgo', { days: daysSince }),
     };
   }
   if (daysSince <= 30) {
     return {
       status: 'due',
       daysSince,
-      label: `${daysSince}d ago · Due soon`,
+      label: t('reconciliation.healthDueSoon', { days: daysSince }),
     };
   }
   return {
     status: 'overdue',
     daysSince,
-    label: `${daysSince}d ago · Overdue`,
+    label: t('reconciliation.healthOverdue', { days: daysSince }),
   };
 }

@@ -1,6 +1,7 @@
 import type { FinanceDatabase } from '../db/database';
 import { db } from '../db/database';
 import { saveLocalRecord, saveLocalRecordsBatch, softDeleteLocalRecord } from '../db/mutations';
+import { t } from '../i18n';
 import type { Category, CategoryType } from '../types/domain';
 
 export interface CategoryHierarchyInput {
@@ -19,24 +20,24 @@ export function validateCategoryHierarchy(
   allCategories: Category[],
 ): string | null {
   if (!input.name.trim()) {
-    return 'Category name is required.';
+    return t('validation.categoryNameRequired');
   }
 
   const active = allCategories.filter((c) => c.deleted_at === null);
 
   if (input.parent_id !== null) {
     if (input.id && input.parent_id === input.id) {
-      return 'A category cannot be its own parent.';
+      return t('validation.categorySelfParent');
     }
     const parent = active.find((c) => c.id === input.parent_id);
     if (!parent) {
-      return 'Selected parent category does not exist.';
+      return t('validation.categoryParentMissing');
     }
     if (parent.parent_id !== null) {
-      return 'Only 2 hierarchy levels are supported (Parent → Subcategory).';
+      return t('validation.categoryMaxTwoLevels');
     }
     if (parent.type !== input.type) {
-      return 'Subcategory type must match its parent category type.';
+      return t('validation.categoryTypeMismatch');
     }
   }
 
@@ -44,10 +45,10 @@ export function validateCategoryHierarchy(
     const children = active.filter((c) => c.parent_id === input.id);
     if (children.length > 0) {
       if (input.parent_id !== null) {
-        return 'Cannot move a parent category with subcategories under another parent.';
+        return t('validation.categoryMoveWithChildren');
       }
       if (children.some((child) => child.type !== input.type)) {
-        return 'Cannot change the type of a parent category that has subcategories.';
+        return t('validation.categoryRetypeWithChildren');
       }
     }
   }

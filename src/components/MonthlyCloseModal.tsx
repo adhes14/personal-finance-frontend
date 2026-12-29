@@ -3,7 +3,7 @@ import { CalendarCheck2, Info, Trash2, X } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { db } from '../db/database';
 import { saveLocalRecord, softDeleteLocalRecord } from '../db/mutations';
-import { MONTH_LABELS_FULL } from '../domain/annualPlan';
+import { getMonthLabelFull } from '../domain/annualPlan';
 import { formatAmount, resolveExchangeRate } from '../domain/decimal';
 import {
   buildMonthlyCloseTransaction,
@@ -19,6 +19,7 @@ import {
   isDualUnitTransfer,
   toDateInputValue,
 } from '../domain/transactions';
+import { useI18n } from '../i18n/I18nContext';
 import type { Account, Category, ExchangeRate, Transaction } from '../types/domain';
 
 interface MonthlyCloseModalProps {
@@ -45,6 +46,7 @@ export function MonthlyCloseModal({
   onSaved,
 }: MonthlyCloseModalProps) {
   const { user } = useAuth();
+  const { t, locale } = useI18n();
   const baseCurrency = user?.base_currency ?? 'USD';
   const dialogRef = useRef<HTMLDialogElement | null>(null);
 
@@ -165,7 +167,7 @@ export function MonthlyCloseModal({
     return resolveExchangeRate(fromUnit, base, exchangeRates).rate === null;
   }, [effectiveFromAcc, effectiveToAcc, dualUnit, baseCurrency, exchangeRates]);
 
-  const monthLabel = `${MONTH_LABELS_FULL[month - 1]} ${year}`;
+  const monthLabel = `${getMonthLabelFull(month, locale)} ${year}`;
   const selectedReserved = bankAccount ? (reservedByAcc.get(bankAccount.id) ?? 0) : 0;
   const selectedBankBalance = bankAccount ? (liveBalances.get(bankAccount.id) ?? 0) : 0;
 
@@ -174,9 +176,9 @@ export function MonthlyCloseModal({
     setError(null);
     try {
       await softDeleteLocalRecord('transactions', tx.id, db);
-      onSaved(`Removed monthly closing entry for ${monthLabel}.`);
+      onSaved(t('monthlyClose.noticeRemoved', { month: monthLabel }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to undo monthly close entry.');
+      setError(err instanceof Error ? err.message : t('monthlyClose.errUndo'));
     } finally {
       setBusy(false);
     }
@@ -186,11 +188,11 @@ export function MonthlyCloseModal({
     e.preventDefault();
     if (!user) return;
     if (!bankAccount) {
-      setError('Create or select an active Bank or Cash account first.');
+      setError(t('monthlyClose.errNeedBank'));
       return;
     }
     if (mode === 'transfer_savings_account' && !savingsAccount) {
-      setError('Select a Savings account or switch to same-account reserve.');
+      setError(t('monthlyClose.errNeedSavings'));
       return;
     }
 
@@ -216,19 +218,28 @@ export function MonthlyCloseModal({
       });
 
       if (built.error || !built.transaction) {
-        setError(built.error ?? 'Could not create monthly close transaction.');
+        setError(built.error ?? t('monthlyClose.errCreate'));
         return;
       }
 
       await saveLocalRecord('transactions', built.transaction, db);
-      onSaved(
-        direction === 'surplus'
-          ? `Closed ${monthLabel}: ${mode === 'reserve_same_account' ? 'reserved surplus' : 'transferred surplus'} (${formatAmount(amount, effectiveFromAcc?.precision ?? 2, effectiveFromAcc?.currency_unit)}).`
-          : `Closed ${monthLabel}: covered deficit from ${mode === 'reserve_same_account' ? 'reserved savings' : 'savings account'} (${formatAmount(amount, effectiveFromAcc?.precision ?? 2, effectiveFromAcc?.currency_unit)}).`,
+      const amtStr = formatAmount(
+        amount,
+        effectiveFromAcc?.precision ?? 2,
+        effectiveFromAcc?.currency_unit,
       );
+      const msgKey =
+        direction === 'surplus'
+          ? mode === 'reserve_same_account'
+            ? 'monthlyClose.noticeClosedSurplusReserve'
+            : 'monthlyClose.noticeClosedSurplusTransfer'
+          : mode === 'reserve_same_account'
+            ? 'monthlyClose.noticeClosedDeficitReserve'
+            : 'monthlyClose.noticeClosedDeficitTransfer';
+      onSaved(t(msgKey, { month: monthLabel, amount: amtStr }));
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save monthly close.');
+      setError(err instanceof Error ? err.message : t('monthlyClose.errSave'));
     } finally {
       setBusy(false);
     }
@@ -252,17 +263,15 @@ export function MonthlyCloseModal({
             </div>
             <div>
               <h1 id="monthly-close-modal-title" className="text-sm font-semibold text-slate-100">
-                Close Month · {monthLabel}
+                {t('monthlyClose.title', { month: monthLabel })}
               </h1>
-              <p className="text-[11px] text-slate-400">
-                Allocate monthly surplus to savings or cover a deficit from savings.
-              </p>
+              <p className="text-[11px] text-slate-400">{t('monthlyClose.subtitle')}</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close modal"
+            aria-label={t('common.closeModal')}
             className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
           >
             <X className="h-4 w-4" />
@@ -273,25 +282,33 @@ export function MonthlyCloseModal({
           {/* Month Summary */}
           <div className="grid grid-cols-2 gap-2 rounded-xl border border-slate-800 bg-slate-950/70 p-3 sm:grid-cols-4">
             <div>
-              <p className="text-[10px] uppercase tracking-wider text-slate-500">Income</p>
+              <p className="text-[10px] uppercase tracking-wider text-slate-500">
+                {t('dashboard.tabIncome')}
+              </p>
               <p className="mt-0.5 font-mono text-xs font-semibold text-emerald-300">
                 {formatAmount(summary.income, 2, baseCurrency)}
               </p>
             </div>
             <div>
-              <p className="text-[10px] uppercase tracking-wider text-slate-500">Expenses</p>
+              <p className="text-[10px] uppercase tracking-wider text-slate-500">
+                {t('dashboard.tabExpenses')}
+              </p>
               <p className="mt-0.5 font-mono text-xs font-semibold text-rose-300">
                 {formatAmount(summary.expenses, 2, baseCurrency)}
               </p>
             </div>
             <div>
-              <p className="text-[10px] uppercase tracking-wider text-slate-500">Goals</p>
+              <p className="text-[10px] uppercase tracking-wider text-slate-500">
+                {t('monthlyClose.goals')}
+              </p>
               <p className="mt-0.5 font-mono text-xs font-semibold text-sky-300">
                 {formatAmount(summary.goalsTotal, 2, baseCurrency)}
               </p>
             </div>
             <div>
-              <p className="text-[10px] uppercase tracking-wider text-slate-500">Unallocated</p>
+              <p className="text-[10px] uppercase tracking-wider text-slate-500">
+                {t('monthlyClose.unallocated')}
+              </p>
               <p
                 className={`mt-0.5 font-mono text-xs font-semibold ${
                   summary.unallocatedNet >= 0 ? 'text-emerald-300' : 'text-rose-300'
@@ -307,8 +324,12 @@ export function MonthlyCloseModal({
           {summary.existingCloses.length > 0 && (
             <div className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-100">
               <p className="font-semibold">
-                This month already has {summary.existingCloses.length} closing{' '}
-                {summary.existingCloses.length === 1 ? 'entry' : 'entries'}.
+                {t(
+                  summary.existingCloses.length === 1
+                    ? 'monthlyClose.alreadyClosedOne'
+                    : 'monthlyClose.alreadyClosedMany',
+                  { count: summary.existingCloses.length },
+                )}
               </p>
               <ul className="space-y-1.5">
                 {summary.existingCloses.map((tx) => {
@@ -321,10 +342,10 @@ export function MonthlyCloseModal({
                     >
                       <div className="min-w-0">
                         <p className="truncate font-medium text-slate-100">
-                          {parsed?.kind === 'reserve_surplus' && 'Reserved surplus (same account)'}
-                          {parsed?.kind === 'transfer_surplus' && 'Transferred surplus to savings'}
-                          {parsed?.kind === 'draw_reserved' && 'Drew from reserved savings'}
-                          {parsed?.kind === 'draw_savings' && 'Transferred from savings'}
+                          {parsed?.kind === 'reserve_surplus' && t('monthlyClose.kindReserveSurplus')}
+                          {parsed?.kind === 'transfer_surplus' && t('monthlyClose.kindTransferSurplus')}
+                          {parsed?.kind === 'draw_reserved' && t('monthlyClose.kindDrawReserved')}
+                          {parsed?.kind === 'draw_savings' && t('monthlyClose.kindDrawSavings')}
                         </p>
                         <p className="text-slate-400">
                           {toDateInputValue(tx.transaction_date)} ·{' '}
@@ -338,7 +359,7 @@ export function MonthlyCloseModal({
                         className="inline-flex shrink-0 items-center gap-1 rounded border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11px] font-medium text-rose-200 hover:bg-rose-500/20"
                       >
                         <Trash2 className="h-3 w-3" />
-                        Undo
+                        {t('common.undo')}
                       </button>
                     </li>
                   );
@@ -356,7 +377,9 @@ export function MonthlyCloseModal({
           <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
             {/* Mode toggle */}
             <div className="space-y-1.5">
-              <span className="block text-xs font-medium text-slate-300">How should savings be tracked?</span>
+              <span className="block text-xs font-medium text-slate-300">
+                {t('monthlyClose.modeQuestion')}
+              </span>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <button
                   type="button"
@@ -367,9 +390,9 @@ export function MonthlyCloseModal({
                       : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  <p className="font-semibold">Same Account (Reserved)</p>
+                  <p className="font-semibold">{t('monthlyClose.modeReserveTitle')}</p>
                   <p className="mt-0.5 text-[10px] opacity-80">
-                    Keeps bank balance unchanged for Cuadre.
+                    {t('monthlyClose.modeReserveHint')}
                   </p>
                 </button>
                 <button
@@ -381,9 +404,9 @@ export function MonthlyCloseModal({
                       : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  <p className="font-semibold">Separate Savings Account</p>
+                  <p className="font-semibold">{t('monthlyClose.modeTransferTitle')}</p>
                   <p className="mt-0.5 text-[10px] opacity-80">
-                    Moves balance between bank &amp; savings account.
+                    {t('monthlyClose.modeTransferHint')}
                   </p>
                 </button>
               </div>
@@ -394,13 +417,11 @@ export function MonthlyCloseModal({
               <span>
                 {direction === 'surplus' ? (
                   <>
-                    <strong>Surplus month:</strong> links to a Savings category so unallocated cashflow
-                    reaches 0 and your savings progress updates.
+                    <strong>{t('monthlyClose.surplusStrong')}</strong> {t('monthlyClose.surplusHint')}
                   </>
                 ) : (
                   <>
-                    <strong>Deficit month:</strong> records a neutral draw (no fake Income, no Expense
-                    distortion) that reduces your available savings pool.
+                    <strong>{t('monthlyClose.deficitStrong')}</strong> {t('monthlyClose.deficitHint')}
                   </>
                 )}
               </span>
@@ -409,7 +430,7 @@ export function MonthlyCloseModal({
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label htmlFor="mc-bank-acc" className="mb-1 block text-xs font-medium text-slate-300">
-                  Bank / Cash Account
+                  {t('monthlyClose.bankAccount')}
                 </label>
                 <select
                   id="mc-bank-acc"
@@ -418,7 +439,9 @@ export function MonthlyCloseModal({
                   onChange={(e) => setBankAccountId(e.target.value)}
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 outline-none focus:border-emerald-500"
                 >
-                  {bankCashAccounts.length === 0 && <option value="">No Bank/Cash account</option>}
+                  {bankCashAccounts.length === 0 && (
+                    <option value="">{t('monthlyClose.noBankAccount')}</option>
+                  )}
                   {bankCashAccounts.map((acc) => (
                     <option key={acc.id} value={acc.id}>
                       {acc.name} ({acc.currency_unit})
@@ -427,8 +450,10 @@ export function MonthlyCloseModal({
                 </select>
                 {bankAccount && mode === 'reserve_same_account' && (
                   <p className="mt-1 text-[10px] text-slate-400">
-                    Balance: {formatAmount(selectedBankBalance, bankAccount.precision, bankAccount.currency_unit)}{' '}
-                    · Reserved: {formatAmount(selectedReserved, bankAccount.precision, bankAccount.currency_unit)}
+                    {t('common.balance')}:{' '}
+                    {formatAmount(selectedBankBalance, bankAccount.precision, bankAccount.currency_unit)}{' '}
+                    · {t('accounts.reserved')}{' '}
+                    {formatAmount(selectedReserved, bankAccount.precision, bankAccount.currency_unit)}
                   </p>
                 )}
               </div>
@@ -436,7 +461,7 @@ export function MonthlyCloseModal({
               {mode === 'transfer_savings_account' && (
                 <div>
                   <label htmlFor="mc-sav-acc" className="mb-1 block text-xs font-medium text-slate-300">
-                    Savings Account
+                    {t('monthlyClose.savingsAccount')}
                   </label>
                   <select
                     id="mc-sav-acc"
@@ -445,7 +470,9 @@ export function MonthlyCloseModal({
                     onChange={(e) => setSavingsAccountId(e.target.value)}
                     className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 outline-none focus:border-emerald-500"
                   >
-                    {savingsAccounts.length === 0 && <option value="">No Savings account</option>}
+                    {savingsAccounts.length === 0 && (
+                      <option value="">{t('monthlyClose.noSavingsAccount')}</option>
+                    )}
                     {savingsAccounts.map((acc) => (
                       <option key={acc.id} value={acc.id}>
                         {acc.name} ({acc.currency_unit})
@@ -458,7 +485,7 @@ export function MonthlyCloseModal({
               {direction === 'surplus' && (
                 <div className={mode === 'reserve_same_account' ? '' : 'sm:col-span-2'}>
                   <label htmlFor="mc-sav-cat" className="mb-1 block text-xs font-medium text-slate-300">
-                    Savings Category
+                    {t('monthlyClose.savingsCategory')}
                   </label>
                   <select
                     id="mc-sav-cat"
@@ -480,7 +507,7 @@ export function MonthlyCloseModal({
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label htmlFor="mc-amount" className="mb-1 block text-xs font-medium text-slate-300">
-                  Amount ({effectiveFromAcc?.currency_unit ?? baseCurrency})
+                  {t('common.amount')} ({effectiveFromAcc?.currency_unit ?? baseCurrency})
                 </label>
                 <input
                   id="mc-amount"
@@ -496,7 +523,7 @@ export function MonthlyCloseModal({
 
               <div>
                 <label htmlFor="mc-date" className="mb-1 block text-xs font-medium text-slate-300">
-                  Closing Date
+                  {t('monthlyClose.closingDate')}
                 </label>
                 <input
                   id="mc-date"
@@ -512,7 +539,7 @@ export function MonthlyCloseModal({
             {dualUnit && effectiveToAcc && (
               <div>
                 <label htmlFor="mc-to-amount" className="mb-1 block text-xs font-medium text-amber-200">
-                  Amount Received ({effectiveToAcc.currency_unit})
+                  {t('common.amountReceived', { unit: effectiveToAcc.currency_unit })}
                 </label>
                 <input
                   id="mc-to-amount"
@@ -529,7 +556,10 @@ export function MonthlyCloseModal({
             {missingBaseRate && effectiveFromAcc && (
               <div>
                 <label htmlFor="mc-fx" className="mb-1 block text-xs font-medium text-amber-200">
-                  Exchange Rate (1 {effectiveFromAcc.currency_unit} → {baseCurrency})
+                  {t('monthlyClose.exchangeRateLabel', {
+                    from: effectiveFromAcc.currency_unit,
+                    to: baseCurrency,
+                  })}
                 </label>
                 <input
                   id="mc-fx"
@@ -545,14 +575,14 @@ export function MonthlyCloseModal({
 
             <div>
               <label htmlFor="mc-note" className="mb-1 block text-xs font-medium text-slate-300">
-                Note (optional)
+                {t('common.noteOptional')}
               </label>
               <input
                 id="mc-note"
                 type="text"
                 value={extraNote}
                 onChange={(e) => setExtraNote(e.target.value)}
-                placeholder="e.g. End-of-month surplus reserve"
+                placeholder={t('monthlyClose.notePlaceholder')}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 outline-none focus:border-emerald-500"
               />
             </div>
@@ -563,7 +593,7 @@ export function MonthlyCloseModal({
                 onClick={onClose}
                 className="rounded-lg border border-slate-700 bg-slate-900 px-4 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
               >
-                Cancel
+                {t('common.cancel')}
               </button>
               <button
                 type="submit"
@@ -571,10 +601,10 @@ export function MonthlyCloseModal({
                 className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-60"
               >
                 {busy
-                  ? 'Saving…'
+                  ? t('common.saving')
                   : direction === 'surplus'
-                    ? 'Confirm Surplus Close'
-                    : 'Confirm Deficit Coverage'}
+                    ? t('monthlyClose.confirmSurplus')
+                    : t('monthlyClose.confirmDeficit')}
               </button>
             </div>
           </form>

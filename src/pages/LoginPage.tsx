@@ -3,9 +3,12 @@ import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { TrendingUp } from 'lucide-react';
 import { getErrorMessage } from '../api/errors';
 import { useAuth } from '../auth/AuthContext';
+import { LanguageSelector } from '../components/LanguageSelector';
+import { useI18n } from '../i18n/I18nContext';
 
 export function LoginPage() {
   const { user, login } = useAuth();
+  const { t } = useI18n();
   const navigate = useNavigate();
 
   const [email, setEmail] = useState('');
@@ -25,22 +28,25 @@ export function LoginPage() {
       await login(email.trim(), password);
       navigate('/', { replace: true });
     } catch (err) {
-      setError(getErrorMessage(err, 'Sign in failed'));
+      setError(getErrorMessage(err, t('auth.signInFailed')));
     } finally {
       setSubmitting(false);
     }
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-950 px-4 py-12">
+    <div className="relative flex min-h-screen items-center justify-center bg-slate-950 px-4 py-12">
+      <div className="absolute top-4 right-4">
+        <LanguageSelector />
+      </div>
       <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900/70 p-8 shadow-xl">
         <div className="mb-6 flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
             <TrendingUp className="h-5 w-5" />
           </div>
           <div>
-            <h1 className="text-xl font-semibold text-slate-100">Sign in</h1>
-            <p className="text-xs text-slate-400">Personal Finance · Offline-first PWA</p>
+            <h1 className="text-xl font-semibold text-slate-100">{t('auth.signIn')}</h1>
+            <p className="text-xs text-slate-400">{t('auth.loginSubtitle')}</p>
           </div>
         </div>
 
@@ -53,7 +59,7 @@ export function LoginPage() {
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label htmlFor="email" className="mb-1 block text-xs font-medium text-slate-300">
-              Email
+              {t('auth.email')}
             </label>
             <input
               id="email"
@@ -63,17 +69,17 @@ export function LoginPage() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
-              placeholder="you@example.com"
+              placeholder={t('auth.emailPlaceholder')}
             />
           </div>
 
           <div>
             <div className="mb-1 flex items-center justify-between">
               <label htmlFor="password" className="text-xs font-medium text-slate-300">
-                Password
+                {t('auth.password')}
               </label>
               <Link to="/forgot-password" className="text-xs text-emerald-400 hover:text-emerald-300">
-                Forgot password?
+                {t('auth.forgotPassword')}
               </Link>
             </div>
             <input
@@ -93,14 +99,14 @@ export function LoginPage() {
             disabled={submitting}
             className="w-full rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {submitting ? 'Signing in...' : 'Sign in'}
+            {submitting ? t('auth.signingIn') : t('auth.signIn')}
           </button>
         </form>
 
         <p className="mt-6 text-center text-xs text-slate-400">
-          Don&apos;t have an account?{' '}
+          {t('auth.noAccount')}{' '}
           <Link to="/register" className="font-medium text-emerald-400 hover:text-emerald-300">
-            Create one
+            {t('auth.createOne')}
           </Link>
         </p>
       </div>

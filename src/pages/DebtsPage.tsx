@@ -46,6 +46,7 @@ import {
   getTransactionYearMonth,
   isDualUnitTransfer,
 } from '../domain/transactions';
+import { useI18n } from '../i18n/I18nContext';
 import type { DebtProfile, DebtStatus } from '../types/domain';
 
 type FilterTab = 'all' | DebtStatus;
@@ -58,13 +59,14 @@ const STATUS_BADGE: Record<DebtStatus, string> = {
 
 export function DebtsPage() {
   const { user } = useAuth();
+  const { t } = useI18n();
   const baseCurrency = user?.base_currency ?? 'USD';
   const currentYM = useMemo(() => getCurrentYearMonth(), []);
 
   const accounts = useLiveQuery(() => db.accounts.filter((a) => a.deleted_at === null).toArray(), [], []);
   const categories = useLiveQuery(() => db.categories.filter((c) => c.deleted_at === null).toArray(), [], []);
   const debtProfiles = useLiveQuery(() => db.debtProfiles.filter((d) => d.deleted_at === null).toArray(), [], []);
-  const transactions = useLiveQuery(() => db.transactions.filter((t) => t.deleted_at === null).toArray(), [], []);
+  const transactions = useLiveQuery(() => db.transactions.filter((tx) => tx.deleted_at === null).toArray(), [], []);
   const annualPlans = useLiveQuery(() => db.annualPlans.filter((p) => p.deleted_at === null).toArray(), [], []);
   const exchangeRates = useLiveQuery(() => db.exchangeRates.filter((r) => r.deleted_at === null).toArray(), [], []);
 
@@ -87,6 +89,12 @@ export function DebtsPage() {
 
   const disburseDialogRef = useRef<HTMLDialogElement | null>(null);
   const deleteDialogRef = useRef<HTMLDialogElement | null>(null);
+
+  const statusLabel = (status: DebtStatus): string => {
+    if (status === 'planned') return t('debts.statusPlanned');
+    if (status === 'active') return t('debts.statusActive');
+    return t('debts.statusSettled');
+  };
 
   useEffect(() => {
     const dialog = disburseDialogRef.current;
@@ -203,7 +211,7 @@ export function DebtsPage() {
     if (!user || !disburseTarget || !disburseTarget.account) return;
     const dest = assetAccounts.find((a) => a.id === disburseDestId);
     if (!dest) {
-      setDisburseError('Select a destination bank or cash account.');
+      setDisburseError(t('debts.errSelectDest'));
       return;
     }
     setBusy(true);
@@ -222,7 +230,7 @@ export function DebtsPage() {
         exchangeRates,
       });
       if (built.error || !built.transaction || !built.updatedProfile) {
-        setDisburseError(built.error ?? 'Failed to build disbursement transaction.');
+        setDisburseError(built.error ?? t('debts.errBuildDisb'));
         return;
       }
 
@@ -235,7 +243,11 @@ export function DebtsPage() {
       );
       setNotice({
         kind: 'info',
-        text: `Disbursed ${formatAmount(Number(disburseAmount), 2, disburseTarget.account.currency_unit)} into ${dest.name}. "${disburseTarget.profile.name}" is now active.`,
+        text: t('debts.noticeDisbursed', {
+          amount: formatAmount(Number(disburseAmount), 2, disburseTarget.account.currency_unit),
+          dest: dest.name,
+          name: disburseTarget.profile.name,
+        }),
       });
       setDisburseTarget(null);
     } finally {
@@ -260,12 +272,16 @@ export function DebtsPage() {
       if (res.records.length > 0) {
         await saveLocalRecordsBatch('annualPlans', res.records, db);
       }
-      const parts = [`Synced ${res.records.length} Annual Plan ${res.records.length === 1 ? 'entry' : 'entries'}.`];
+      const parts = [
+        t(res.records.length === 1 ? 'debts.noticeSyncedOne' : 'debts.noticeSyncedMany', {
+          count: res.records.length,
+        }),
+      ];
       if (res.skippedOverrides > 0) {
-        parts.push(`Skipped ${res.skippedOverrides} manual override(s).`);
+        parts.push(t('debts.noticeSkippedOverrides', { count: res.skippedOverrides }));
       }
       if (res.missingRateUnits.length > 0) {
-        parts.push(`Missing FX rates for: ${res.missingRateUnits.join(', ')}.`);
+        parts.push(t('debts.noticeMissingFx', { units: res.missingRateUnits.join(', ') }));
       }
       setNotice({
         kind: res.missingRateUnits.length > 0 ? 'warning' : 'info',
@@ -285,8 +301,8 @@ export function DebtsPage() {
         kind: 'info',
         text:
           res.created.length > 0
-            ? 'Created "Financing Costs" with "Loan Interest" and "Debt Insurance".'
-            : '"Financing Costs" categories already exist.',
+            ? t('debts.noticeFinancingCreated')
+            : t('debts.noticeFinancingExists'),
       });
     } finally {
       setBusy(false);
@@ -294,12 +310,13 @@ export function DebtsPage() {
   }
 
   async function handleUndoPaymentGroup(progress: DebtProgress, group: DebtPaymentGroup) {
+    const amountStr = formatAmount(group.total, 2, progress.account?.currency_unit);
     const confirmMsg = group.isDisbursement
-      ? `Undo disbursement of ${formatAmount(group.total, 2, progress.account?.currency_unit)} and revert "${progress.profile.name}" back to Planned?`
-      : `Undo this grouped payment (${formatAmount(group.total, 2, progress.account?.currency_unit)})?`;
+      ? t('debts.confirmUndoDisbursement', { amount: amountStr, name: progress.profile.name })
+      : t('debts.confirmUndoPayment', { amount: amountStr });
     if (!window.confirm(confirmMsg)) return;
 
-    const txIds = group.transactions.map((t) => t.id);
+    const txIds = group.transactions.map((tx) => tx.id);
     const extraWrites = [];
     const now = new Date().toISOString();
 
@@ -322,7 +339,7 @@ export function DebtsPage() {
     }
 
     await softDeleteTransactionsByIdsAtomically(txIds, extraWrites, db);
-    setNotice({ kind: 'info', text: 'Reverted grouped debt entry and updated balances.' });
+    setNotice({ kind: 'info', text: t('debts.noticeReverted') });
   }
 
   const deleteTargetTxCount = useMemo(() => {
@@ -354,21 +371,30 @@ export function DebtsPage() {
       if (mode === 'archive') {
         setNotice({
           kind: 'info',
-          text: `Archived "${deleteTarget.profile.name}", preserved payment history, and cleared ${result.clearedPlanCount} future plan entries.`,
+          text: t('debts.noticeArchived', {
+            name: deleteTarget.profile.name,
+            count: result.clearedPlanCount,
+          }),
         });
       } else {
         const extras: string[] = [];
-        if (result.deletedAccount) extras.push('debt account');
-        if (result.deletedCategory) extras.push('subcategory');
+        if (result.deletedAccount) extras.push(t('debts.extraAccount'));
+        if (result.deletedCategory) extras.push(t('debts.extraSubcategory'));
         if (result.deletedTransactionCount > 0) {
-          extras.push(`${result.deletedTransactionCount} transaction(s)`);
+          extras.push(t('debts.extraTxs', { count: result.deletedTransactionCount }));
         }
         if (result.clearedPlanCount > 0) {
-          extras.push(`${result.clearedPlanCount} plan entries`);
+          extras.push(t('debts.extraPlanEntries', { count: result.clearedPlanCount }));
         }
         setNotice({
           kind: 'info',
-          text: `Deleted "${deleteTarget.profile.name}"${extras.length > 0 ? ` along with ${extras.join(', ')}` : ''}.`,
+          text:
+            extras.length > 0
+              ? t('debts.noticeDeletedWithExtras', {
+                  name: deleteTarget.profile.name,
+                  extras: extras.join(', '),
+                })
+              : t('debts.noticeDeleted', { name: deleteTarget.profile.name }),
         });
       }
       setDeleteTarget(null);
@@ -389,10 +415,8 @@ export function DebtsPage() {
       <div className="space-y-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-4">
           <div className="min-w-0">
-            <h2 className="text-xl font-semibold text-slate-100">Debts &amp; Loans</h2>
-            <p className="mt-1 text-sm text-slate-400">
-              Plan future disbursements, track interest-free or amortized loans, and split principal, interest, and insurance cleanly.
-            </p>
+            <h2 className="text-xl font-semibold text-slate-100">{t('debts.title')}</h2>
+            <p className="mt-1 text-sm text-slate-400">{t('debts.subtitle')}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -402,7 +426,7 @@ export function DebtsPage() {
               className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-emerald-500/40 hover:text-emerald-300 disabled:opacity-60 sm:flex-none"
             >
               <RefreshCw className="h-3.5 w-3.5 shrink-0" />
-              <span>Sync to Annual Plan</span>
+              <span>{t('debts.syncToPlan')}</span>
             </button>
             <button
               type="button"
@@ -413,7 +437,7 @@ export function DebtsPage() {
               className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400 sm:flex-none"
             >
               <Plus className="h-4 w-4 shrink-0" />
-              <span>New Loan / Debt</span>
+              <span>{t('debts.newLoan')}</span>
             </button>
           </div>
         </div>
@@ -421,25 +445,29 @@ export function DebtsPage() {
         {/* Summary KPIs */}
         <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
           <div className="min-w-0 rounded-xl border border-slate-800 bg-slate-900/60 p-3 sm:p-4">
-            <p className="text-[11px] leading-snug text-slate-400 sm:text-xs">Active Remaining Principal</p>
+            <p className="text-[11px] leading-snug text-slate-400 sm:text-xs">{t('debts.kpiRemaining')}</p>
             <p className="mt-1 truncate font-mono text-base font-semibold text-rose-300 sm:text-lg">
               {formatAmount(summary.remainingTotal, 2, baseCurrency)}
             </p>
           </div>
           <div className="min-w-0 rounded-xl border border-slate-800 bg-slate-900/60 p-3 sm:p-4">
-            <p className="text-[11px] leading-snug text-slate-400 sm:text-xs">Planned Disbursements</p>
+            <p className="text-[11px] leading-snug text-slate-400 sm:text-xs">{t('debts.kpiPlannedDisb')}</p>
             <p className="mt-1 truncate font-mono text-base font-semibold text-sky-300 sm:text-lg">
               {formatAmount(summary.plannedDisbTotal, 2, baseCurrency)}
             </p>
           </div>
           <div className="min-w-0 rounded-xl border border-slate-800 bg-slate-900/60 p-3 sm:p-4">
-            <p className="text-[11px] leading-snug text-slate-400 sm:text-xs">Principal Paid ({currentYM.year} YTD)</p>
+            <p className="text-[11px] leading-snug text-slate-400 sm:text-xs">
+              {t('debts.kpiPrincipalPaid', { year: currentYM.year })}
+            </p>
             <p className="mt-1 truncate font-mono text-base font-semibold text-emerald-300 sm:text-lg">
               {formatAmount(summary.ytdPrincipal, 2, baseCurrency)}
             </p>
           </div>
           <div className="min-w-0 rounded-xl border border-slate-800 bg-slate-900/60 p-3 sm:p-4">
-            <p className="text-[11px] leading-snug text-slate-400 sm:text-xs">Interest &amp; Insurance ({currentYM.year} YTD)</p>
+            <p className="text-[11px] leading-snug text-slate-400 sm:text-xs">
+              {t('debts.kpiInterestIns', { year: currentYM.year })}
+            </p>
             <p className="mt-1 truncate font-mono text-base font-semibold text-amber-300 sm:text-lg">
               {formatAmount(summary.ytdCost, 2, baseCurrency)}
             </p>
@@ -450,9 +478,7 @@ export function DebtsPage() {
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 shrink-0 text-amber-300" />
-              <span>
-                Add default <strong>Financing Costs</strong> subcategories (<em>Loan Interest</em> &amp; <em>Debt Insurance</em>) to track interest-bearing loans cleanly in expenses.
-              </span>
+              <span>{t('debts.financingBanner')}</span>
             </div>
             <button
               type="button"
@@ -460,7 +486,7 @@ export function DebtsPage() {
               onClick={() => void handleCreateFinancingCategories()}
               className="rounded-lg border border-amber-400/40 bg-amber-500/20 px-3 py-1.5 font-semibold text-amber-100 transition hover:bg-amber-500/30 disabled:opacity-60"
             >
-              Create Categories
+              {t('debts.createCategories')}
             </button>
           </div>
         )}
@@ -474,7 +500,7 @@ export function DebtsPage() {
             }`}
           >
             <span>{notice.text}</span>
-            <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss notice">
+            <button type="button" onClick={() => setNotice(null)} aria-label={t('common.dismissNotice')}>
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
@@ -488,13 +514,13 @@ export function DebtsPage() {
                 key={tab}
                 type="button"
                 onClick={() => setFilter(tab)}
-                className={`rounded-lg px-3 py-1.5 text-xs font-medium capitalize transition ${
+                className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
                   filter === tab
                     ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-inset ring-emerald-500/30'
                     : 'border border-slate-800 bg-slate-900/60 text-slate-400 hover:text-slate-100'
                 }`}
               >
-                {tab}
+                {tab === 'all' ? t('debts.filterAll') : statusLabel(tab)}
               </button>
             ))}
           </div>
@@ -506,7 +532,7 @@ export function DebtsPage() {
               onChange={(e) => setOverwriteOverrides(e.target.checked)}
               className="rounded border-slate-600 bg-slate-950 text-emerald-500"
             />
-            Overwrite manual Annual Plan overrides on sync
+            {t('debts.overwriteOverrides')}
           </label>
         </div>
 
@@ -514,10 +540,8 @@ export function DebtsPage() {
         {filteredProgresses.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 px-6 py-12 text-center">
             <Landmark className="mx-auto h-8 w-8 text-slate-600" />
-            <h3 className="mt-3 text-sm font-semibold text-slate-200">No loan plans yet</h3>
-            <p className="mt-1 text-xs text-slate-400">
-              Create a planned future disbursement or an active loan (0% single payment, 0% equal installments, or interest-bearing amortization).
-            </p>
+            <h3 className="mt-3 text-sm font-semibold text-slate-200">{t('debts.emptyTitle')}</h3>
+            <p className="mt-1 text-xs text-slate-400">{t('debts.emptySubtitle')}</p>
             <button
               type="button"
               onClick={() => {
@@ -527,7 +551,7 @@ export function DebtsPage() {
               className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
             >
               <Plus className="h-4 w-4" />
-              New Loan / Debt
+              {t('debts.newLoan')}
             </button>
           </div>
         ) : (
@@ -545,22 +569,24 @@ export function DebtsPage() {
                     <div className="w-full min-w-0 space-y-2 md:flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <h3 className="text-sm font-semibold text-slate-100">{profile.name}</h3>
-                        <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium capitalize ${STATUS_BADGE[profile.status]}`}>
-                          {profile.status}
+                        <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${STATUS_BADGE[profile.status]}`}>
+                          {statusLabel(profile.status)}
                         </span>
                         <span className="rounded-full border border-slate-700 bg-slate-950 px-2 py-0.5 text-[10px] text-slate-300">
                           {getDebtScheduleLabel(profile.schedule_type, profile.annual_interest_rate)}
                         </span>
                         {Number(profile.annual_interest_rate) > 0 && (
                           <span className="font-mono text-[10px] text-amber-300">
-                            {Number(profile.annual_interest_rate).toFixed(2)}% APR
+                            {t('debts.aprBadge', {
+                              rate: Number(profile.annual_interest_rate).toFixed(2),
+                            })}
                           </span>
                         )}
                       </div>
 
                       <div className="flex flex-col gap-1 font-mono text-xs text-slate-300 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-5">
                         <span>
-                          Owed:{' '}
+                          {t('debts.owed')}{' '}
                           <strong className={profile.status === 'settled' ? 'text-emerald-300' : 'text-slate-100'}>
                             {formatAmount(p.remainingPrincipal, 2, unit)}
                           </strong>{' '}
@@ -569,12 +595,14 @@ export function DebtsPage() {
                         {profile.status === 'planned' ? (
                           <span className="inline-flex items-center gap-1 font-sans text-[11px] text-sky-300">
                             <CalendarClock className="h-3.5 w-3.5 shrink-0" />
-                            <span>Expected disbursement: {profile.disbursement_date.slice(0, 10)}</span>
+                            <span>
+                              {t('debts.expectedDisb', { date: profile.disbursement_date.slice(0, 10) })}
+                            </span>
                           </span>
                         ) : p.nextInstallment && profile.status === 'active' ? (
                           <span className="inline-flex flex-wrap items-center gap-1 font-sans text-[11px] text-amber-200">
                             <CalendarClock className="h-3.5 w-3.5 shrink-0" />
-                            <span>Next: {p.nextInstallment.date}</span>
+                            <span>{t('debts.nextDue', { date: p.nextInstallment.date })}</span>
                             <span aria-hidden="true">·</span>
                             <span className="font-mono">
                               {formatAmount(p.nextInstallment.total, 2, unit)}
@@ -593,10 +621,16 @@ export function DebtsPage() {
                           />
                         </div>
                         <p className="text-[11px] leading-relaxed text-slate-400 sm:text-[10px] sm:text-slate-500">
-                          {Math.round(p.progressPercent)}% paid · Principal paid:{' '}
-                          {formatAmount(p.principalPaid, 2, unit)}
+                          {t('debts.progressPaid', {
+                            pct: Math.round(p.progressPercent),
+                            amount: formatAmount(p.principalPaid, 2, unit),
+                          })}
                           {(p.interestPaid > 0 || p.insurancePaid > 0) && (
-                            <> · Interest + Insurance paid: {formatAmount(p.interestPaid + p.insurancePaid, 2, unit)}</>
+                            <>
+                              {t('debts.progressIntIns', {
+                                amount: formatAmount(p.interestPaid + p.insurancePaid, 2, unit),
+                              })}
+                            </>
                           )}
                         </p>
                       </div>
@@ -610,7 +644,7 @@ export function DebtsPage() {
                           className="inline-flex items-center gap-1 rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-sky-400"
                         >
                           <ArrowDownLeft className="h-3.5 w-3.5" />
-                          Confirm Disbursement
+                          {t('debts.confirmDisbursement')}
                         </button>
                       )}
                       {profile.status === 'active' && (
@@ -621,7 +655,7 @@ export function DebtsPage() {
                             className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400 sm:px-3"
                           >
                             <CreditCard className="h-3.5 w-3.5" />
-                            Pay
+                            {t('debts.pay')}
                           </button>
                           <button
                             type="button"
@@ -629,7 +663,7 @@ export function DebtsPage() {
                             className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 py-1.5 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/20 sm:px-2.5"
                           >
                             <CheckCircle2 className="h-3.5 w-3.5" />
-                            Settle
+                            {t('debts.settle')}
                           </button>
                         </>
                       )}
@@ -639,7 +673,7 @@ export function DebtsPage() {
                         className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-300 transition hover:bg-slate-800 sm:px-2.5"
                       >
                         {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-                        Details
+                        {t('debts.details')}
                       </button>
                       <button
                         type="button"
@@ -647,7 +681,7 @@ export function DebtsPage() {
                           setEditingProfile(profile);
                           setFormOpen(true);
                         }}
-                        aria-label={`Edit ${profile.name}`}
+                        aria-label={t('common.editItem', { name: profile.name })}
                         className="ml-auto inline-flex items-center justify-center rounded-lg border border-slate-700 bg-slate-950 p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100 md:ml-0"
                       >
                         <Pencil className="h-3.5 w-3.5" />
@@ -655,7 +689,7 @@ export function DebtsPage() {
                       <button
                         type="button"
                         onClick={() => setDeleteTarget(p)}
-                        aria-label={`Delete ${profile.name}`}
+                        aria-label={t('common.deleteItem', { name: profile.name })}
                         className="inline-flex items-center justify-center rounded-lg border border-slate-700 bg-slate-950 p-1.5 text-slate-400 hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -668,10 +702,10 @@ export function DebtsPage() {
                       {/* Remaining Schedule */}
                       <div className="min-w-0 space-y-2">
                         <h4 id={`sched-cap-${profile.id}`} className="text-xs font-semibold text-slate-200">
-                          Remaining Schedule ({p.remainingSchedule.length})
+                          {t('debts.remainingSchedule', { count: p.remainingSchedule.length })}
                         </h4>
                         {p.remainingSchedule.length === 0 ? (
-                          <p className="text-xs text-slate-500">No remaining payments scheduled.</p>
+                          <p className="text-xs text-slate-500">{t('debts.noRemainingSchedule')}</p>
                         ) : (
                           <div
                             tabIndex={0}
@@ -683,11 +717,11 @@ export function DebtsPage() {
                               <thead className="sticky top-0 bg-slate-900 text-slate-400">
                                 <tr>
                                   <th className="px-2 py-1.5">#</th>
-                                  <th className="px-2 py-1.5">Date</th>
-                                  <th className="px-2 py-1.5 text-right">Principal</th>
-                                  <th className="px-2 py-1.5 text-right">Int.</th>
-                                  <th className="px-2 py-1.5 text-right">Ins.</th>
-                                  <th className="px-2 py-1.5 text-right">Total</th>
+                                  <th className="px-2 py-1.5">{t('common.date')}</th>
+                                  <th className="px-2 py-1.5 text-right">{t('common.principal')}</th>
+                                  <th className="px-2 py-1.5 text-right">{t('debts.colIntShort')}</th>
+                                  <th className="px-2 py-1.5 text-right">{t('debts.colInsShort')}</th>
+                                  <th className="px-2 py-1.5 text-right">{t('common.total')}</th>
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-slate-800/70 text-slate-300">
@@ -696,19 +730,19 @@ export function DebtsPage() {
                                     <td data-col="index" data-label="#" className="px-2 py-1.5 text-slate-400 sm:text-slate-500">
                                       {row.index}
                                     </td>
-                                    <td data-col="date" data-label="Date" className="px-2 py-1.5 whitespace-nowrap">
+                                    <td data-col="date" data-label={t('common.date')} className="px-2 py-1.5 whitespace-nowrap">
                                       {row.date}
                                     </td>
-                                    <td data-col="principal" data-label="Principal" className="px-2 py-1.5 text-right">
+                                    <td data-col="principal" data-label={t('common.principal')} className="px-2 py-1.5 text-right">
                                       {formatAmount(row.principal, 2)}
                                     </td>
-                                    <td data-col="interest" data-label="Interest" className="px-2 py-1.5 text-right text-rose-300/90">
+                                    <td data-col="interest" data-label={t('common.interest')} className="px-2 py-1.5 text-right text-rose-300/90">
                                       {formatAmount(row.interest, 2)}
                                     </td>
-                                    <td data-col="insurance" data-label="Insurance" className="px-2 py-1.5 text-right text-amber-300/90">
+                                    <td data-col="insurance" data-label={t('common.insurance')} className="px-2 py-1.5 text-right text-amber-300/90">
                                       {formatAmount(row.insurance, 2)}
                                     </td>
-                                    <td data-col="total" data-label="Total" className="px-2 py-1.5 text-right font-semibold text-slate-100">
+                                    <td data-col="total" data-label={t('common.total')} className="px-2 py-1.5 text-right font-semibold text-slate-100">
                                       {formatAmount(row.total, 2)}
                                     </td>
                                   </tr>
@@ -722,10 +756,10 @@ export function DebtsPage() {
                       {/* Grouped Payment History */}
                       <div className="min-w-0 space-y-2">
                         <h4 className="text-xs font-semibold text-slate-200">
-                          History ({p.paymentHistory.length})
+                          {t('debts.historyTitle', { count: p.paymentHistory.length })}
                         </h4>
                         {p.paymentHistory.length === 0 ? (
-                          <p className="text-xs text-slate-500">No linked disbursements or payments recorded yet.</p>
+                          <p className="text-xs text-slate-500">{t('debts.noHistory')}</p>
                         ) : (
                           <ul className="max-h-72 space-y-2 overflow-auto">
                             {p.paymentHistory.map((group) => (
@@ -743,16 +777,18 @@ export function DebtsPage() {
                                           : 'bg-emerald-500/15 text-emerald-300'
                                       }`}
                                     >
-                                      {group.isDisbursement ? 'Disbursement' : 'Payment'}
+                                      {group.isDisbursement
+                                        ? t('debts.disbursementBadge')
+                                        : t('debts.paymentBadge')}
                                     </span>
                                   </div>
                                   <p className="text-[11px] leading-relaxed text-slate-300">
-                                    Principal {formatAmount(group.principal, 2, unit)}
+                                    {t('common.principal')} {formatAmount(group.principal, 2, unit)}
                                     {!group.isDisbursement && group.interest > 0 && (
-                                      <> · Interest {formatAmount(group.interest, 2, unit)}</>
+                                      <> · {t('common.interest')} {formatAmount(group.interest, 2, unit)}</>
                                     )}
                                     {!group.isDisbursement && group.insurance > 0 && (
-                                      <> · Insurance {formatAmount(group.insurance, 2, unit)}</>
+                                      <> · {t('common.insurance')} {formatAmount(group.insurance, 2, unit)}</>
                                     )}
                                   </p>
                                 </div>
@@ -762,7 +798,7 @@ export function DebtsPage() {
                                   className="inline-flex shrink-0 items-center justify-center gap-1 self-start rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-300 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300 sm:px-2 sm:py-1"
                                 >
                                   <Undo2 className="h-3 w-3" />
-                                  Undo
+                                  {t('common.undo')}
                                 </button>
                               </li>
                             ))}
@@ -782,13 +818,11 @@ export function DebtsPage() {
           <section className="rounded-2xl border border-slate-800 bg-slate-900/40 p-4">
             <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0">
-                <h3 className="text-sm font-semibold text-slate-200">Simple Debt Accounts</h3>
-                <p className="text-xs text-slate-400">
-                  Revolving debt accounts without a loan schedule (such as credit cards).
-                </p>
+                <h3 className="text-sm font-semibold text-slate-200">{t('debts.simpleDebtTitle')}</h3>
+                <p className="text-xs text-slate-400">{t('debts.simpleDebtSubtitle')}</p>
               </div>
               <Link to="/accounts" className="shrink-0 text-xs font-medium text-emerald-300 hover:text-emerald-200">
-                Manage in Accounts
+                {t('debts.manageInAccounts')}
               </Link>
             </div>
             <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -855,16 +889,16 @@ export function DebtsPage() {
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <div>
                 <h1 id="disburse-modal-title" className="text-sm font-semibold text-slate-100">
-                  Confirm Loan Disbursement
+                  {t('debts.disburseTitle')}
                 </h1>
                 <p className="text-[11px] text-slate-400">
-                  Transfers funds from {disburseTarget.profile.name} into your selected account (neutral to Net Worth &amp; Income).
+                  {t('debts.disburseSubtitle', { name: disburseTarget.profile.name })}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setDisburseTarget(null)}
-                aria-label="Close modal"
+                aria-label={t('common.closeModal')}
                 className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
               >
                 <X className="h-4 w-4" />
@@ -879,7 +913,7 @@ export function DebtsPage() {
 
             <div>
               <label htmlFor="disb-dest" className="mb-1 block text-xs font-medium text-slate-300">
-                Deposit Into Account
+                {t('debts.depositInto')}
               </label>
               <select
                 id="disb-dest"
@@ -899,7 +933,7 @@ export function DebtsPage() {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label htmlFor="disb-date" className="mb-1 block text-xs font-medium text-slate-300">
-                  Disbursement Date
+                  {t('debts.disbursementDate')}
                 </label>
                 <input
                   id="disb-date"
@@ -912,7 +946,7 @@ export function DebtsPage() {
               </div>
               <div>
                 <label htmlFor="disb-amt" className="mb-1 block text-xs font-medium text-slate-300">
-                  Amount ({disburseTarget.account.currency_unit})
+                  {t('debts.amountUnit', { unit: disburseTarget.account.currency_unit })}
                 </label>
                 <input
                   id="disb-amt"
@@ -930,7 +964,7 @@ export function DebtsPage() {
             {disburseDual && disburseDest && (
               <div>
                 <label htmlFor="disb-to-amt" className="mb-1 block text-xs font-medium text-amber-200">
-                  Amount Received ({disburseDest.currency_unit})
+                  {t('common.amountReceived', { unit: disburseDest.currency_unit })}
                 </label>
                 <input
                   id="disb-to-amt"
@@ -947,7 +981,10 @@ export function DebtsPage() {
             {disburseMissingFx && (
               <div>
                 <label htmlFor="disb-fx" className="mb-1 block text-xs font-medium text-amber-200">
-                  FX Rate ({disburseTarget.account.currency_unit} → {baseCurrency})
+                  {t('common.fxRatePair', {
+                    from: disburseTarget.account.currency_unit,
+                    to: baseCurrency,
+                  })}
                 </label>
                 <input
                   id="disb-fx"
@@ -967,14 +1004,14 @@ export function DebtsPage() {
                 onClick={() => setDisburseTarget(null)}
                 className="rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-300"
               >
-                Cancel
+                {t('common.cancel')}
               </button>
               <button
                 type="submit"
                 disabled={busy}
                 className="rounded-lg bg-sky-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-60"
               >
-                {busy ? 'Confirming…' : 'Confirm Disbursement'}
+                {busy ? t('common.confirming') : t('debts.confirmDisbursement')}
               </button>
             </div>
           </form>
@@ -996,18 +1033,18 @@ export function DebtsPage() {
             <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-3">
               <div>
                 <h1 id="delete-debt-modal-title" className="text-sm font-semibold text-slate-100">
-                  Delete &ldquo;{deleteTarget.profile.name}&rdquo;?
+                  {t('debts.deleteTitle', { name: deleteTarget.profile.name })}
                 </h1>
                 <p className="mt-0.5 text-[11px] text-slate-400">
                   {deleteTargetTxCount > 0
-                    ? `This loan has ${deleteTargetTxCount} linked transaction(s). Choose whether to archive it or delete everything.`
-                    : 'This will remove the loan plan, its debt account, its subcategory, and its synced plan entries.'}
+                    ? t('debts.deleteSubtitleWithTx', { count: deleteTargetTxCount })
+                    : t('debts.deleteSubtitleEmpty')}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setDeleteTarget(null)}
-                aria-label="Close modal"
+                aria-label={t('common.closeModal')}
                 className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
               >
                 <X className="h-4 w-4" />
@@ -1015,15 +1052,21 @@ export function DebtsPage() {
             </div>
 
             <ul className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5 text-xs text-slate-300">
-              <li>• Loan profile: <span className="text-slate-100">{deleteTarget.profile.name}</span></li>
+              <li>
+                • {t('debts.deleteBulletProfile')}{' '}
+                <span className="text-slate-100">{deleteTarget.profile.name}</span>
+              </li>
               {deleteTarget.account && (
-                <li>• Linked debt account: <span className="text-slate-100">{deleteTarget.account.name}</span></li>
+                <li>
+                  • {t('debts.deleteBulletAccount')}{' '}
+                  <span className="text-slate-100">{deleteTarget.account.name}</span>
+                </li>
               )}
-              <li>• Dedicated debt subcategory &amp; principal plan entries</li>
-              <li>• Recalculates shared Loan Interest &amp; Debt Insurance plan lines</li>
+              <li>• {t('debts.deleteBulletSubcat')}</li>
+              <li>• {t('debts.deleteBulletRecalc')}</li>
               {deleteTargetTxCount > 0 && (
                 <li className="text-amber-300">
-                  • {deleteTargetTxCount} recorded disbursement/payment transaction(s)
+                  • {t('debts.deleteBulletTxs', { count: deleteTargetTxCount })}
                 </li>
               )}
             </ul>
@@ -1034,7 +1077,7 @@ export function DebtsPage() {
                 onClick={() => setDeleteTarget(null)}
                 className="rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
               >
-                Cancel
+                {t('common.cancel')}
               </button>
               {deleteTargetTxCount > 0 ? (
                 <>
@@ -1044,7 +1087,7 @@ export function DebtsPage() {
                     onClick={() => void handleConfirmDebtDelete('archive')}
                     className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-60"
                   >
-                    Archive Loan (Keep History)
+                    {t('debts.archiveKeepHistory')}
                   </button>
                   <button
                     type="button"
@@ -1052,7 +1095,9 @@ export function DebtsPage() {
                     onClick={() => void handleConfirmDebtDelete('delete_all')}
                     className="rounded-lg bg-rose-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-rose-400 disabled:opacity-60"
                   >
-                    {busy ? 'Deleting…' : `Delete All (${deleteTargetTxCount} txs)`}
+                    {busy
+                      ? t('debts.deleting')
+                      : t('debts.deleteAllBtn', { count: deleteTargetTxCount })}
                   </button>
                 </>
               ) : (
@@ -1062,7 +1107,7 @@ export function DebtsPage() {
                   onClick={() => void handleConfirmDebtDelete('delete_all')}
                   className="rounded-lg bg-rose-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-rose-400 disabled:opacity-60"
                 >
-                  {busy ? 'Deleting…' : 'Delete Loan & Plan'}
+                  {busy ? t('debts.deleting') : t('debts.deleteLoanBtn')}
                 </button>
               )}
             </div>

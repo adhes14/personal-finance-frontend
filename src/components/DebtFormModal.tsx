@@ -15,6 +15,7 @@ import {
   normalizeTransactionDateToISO,
   toDateInputValue,
 } from '../domain/transactions';
+import { useI18n } from '../i18n/I18nContext';
 import type {
   Account,
   AnnualPlan,
@@ -56,6 +57,7 @@ export function DebtFormModal({
   onSaved,
 }: DebtFormModalProps) {
   const { user } = useAuth();
+  const { t } = useI18n();
   const baseCurrency = user?.base_currency ?? 'USD';
   const dialogRef = useRef<HTMLDialogElement | null>(null);
 
@@ -227,39 +229,39 @@ export function DebtFormModal({
 
     const cleanName = name.trim();
     if (!cleanName) {
-      setFormError('Enter a loan or debt name.');
+      setFormError(t('debtForm.errName'));
       return;
     }
     const unit = currencyUnit.trim().toUpperCase();
     if (!unit) {
-      setFormError('Enter a currency unit (e.g. BOB, USD).');
+      setFormError(t('debtForm.errCurrency'));
       return;
     }
     const pErr = validateDecimalInput(principalAmount, 2, { allowNegative: false, allowZero: false });
     if (pErr) {
-      setFormError(`Principal amount: ${pErr}`);
+      setFormError(t('debtForm.errPrincipal', { error: pErr }));
       return;
     }
     const rateStr = interestMode === 'none' ? '0' : annualRate;
     const rErr = validateDecimalInput(rateStr, 6, { allowNegative: false, allowZero: true });
     if (rErr) {
-      setFormError(`Annual interest rate: ${rErr}`);
+      setFormError(t('debtForm.errRate', { error: rErr }));
       return;
     }
     const termNum = Math.trunc(Number(termMonths));
     if (!Number.isFinite(termNum) || termNum < 1 || termNum > 600) {
-      setFormError('Term must be between 1 and 600 months.');
+      setFormError(t('debtForm.errTerm'));
       return;
     }
     if (insuranceMode !== 'none') {
       const iErr = validateDecimalInput(insuranceValue, 6, { allowNegative: false, allowZero: true });
       if (iErr) {
-        setFormError(`Insurance value: ${iErr}`);
+        setFormError(t('debtForm.errInsurance', { error: iErr }));
         return;
       }
     }
     if (!editingProfile && !principalParentId) {
-      setFormError('Select a parent Debt category to create this loan subcategory under.');
+      setFormError(t('debtForm.errParent'));
       return;
     }
 
@@ -430,17 +432,23 @@ export function DebtFormModal({
           writes.push({ table: 'annualPlans', record: planRec });
         }
         if (syncRes.missingRateUnits.length > 0) {
-          syncNote = ` (missing FX rate for ${syncRes.missingRateUnits.join(', ')} — Annual Plan not synced for that currency)`;
+          syncNote = t('debtForm.syncMissingFx', { units: syncRes.missingRateUnits.join(', ') });
         } else if (syncRes.records.length > 0) {
-          syncNote = ` · Synced ${syncRes.records.length} Annual Plan entries`;
+          syncNote = t('debtForm.syncCount', { count: syncRes.records.length });
         }
       }
 
       await saveLocalRecordsMultiTable(writes, db);
-      onSaved(`${editingProfile ? 'Updated' : 'Created'} "${cleanName}"${syncNote}.`);
+      onSaved(
+        t('debtForm.noticeSaved', {
+          verb: editingProfile ? t('debtForm.verbUpdated') : t('debtForm.verbCreated'),
+          name: cleanName,
+          syncNote,
+        }),
+      );
       onClose();
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Failed to save debt profile.');
+      setFormError(err instanceof Error ? err.message : t('debtForm.errSave'));
     } finally {
       setSaving(false);
     }
@@ -464,17 +472,17 @@ export function DebtFormModal({
             </div>
             <div>
               <h1 id="debt-form-modal-title" className="text-sm font-semibold text-slate-100">
-                {editingProfile ? `Edit Loan: ${editingProfile.name}` : 'New Loan / Debt Plan'}
+                {editingProfile
+                  ? t('debtForm.editTitle', { name: editingProfile.name })
+                  : t('debtForm.newTitle')}
               </h1>
-              <p className="text-[11px] text-slate-400">
-                Creates a dedicated debt account and principal subcategory so loans never mix.
-              </p>
+              <p className="text-[11px] text-slate-400">{t('debtForm.subtitle')}</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close modal"
+            aria-label={t('common.closeModal')}
             className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
           >
             <X className="h-4 w-4" />
@@ -491,7 +499,9 @@ export function DebtFormModal({
           {/* Interest vs Interest-Free toggle */}
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <span className="mb-1.5 block text-xs font-medium text-slate-300">Interest Mode</span>
+              <span className="mb-1.5 block text-xs font-medium text-slate-300">
+                {t('debtForm.interestMode')}
+              </span>
               <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-800 bg-slate-950 p-1">
                 <button
                   type="button"
@@ -502,7 +512,7 @@ export function DebtFormModal({
                       : 'text-slate-400 hover:text-slate-100'
                   }`}
                 >
-                  Interest-Free (0%)
+                  {t('debtForm.interestFree')}
                 </button>
                 <button
                   type="button"
@@ -513,14 +523,14 @@ export function DebtFormModal({
                       : 'text-slate-400 hover:text-slate-100'
                   }`}
                 >
-                  With Interest
+                  {t('debtForm.withInterest')}
                 </button>
               </div>
             </div>
 
             <div>
               <label htmlFor="debt-schedule" className="mb-1.5 block text-xs font-medium text-slate-300">
-                Repayment Schedule
+                {t('debtForm.schedule')}
               </label>
               <select
                 id="debt-schedule"
@@ -530,15 +540,15 @@ export function DebtFormModal({
               >
                 {interestMode === 'none' ? (
                   <>
-                    <option value="bullet">Single Payment at Maturity (Bullet)</option>
-                    <option value="equal_installments">Equal Monthly Installments</option>
+                    <option value="bullet">{t('debtForm.optBulletZero')}</option>
+                    <option value="equal_installments">{t('debtForm.optEqualInstallments')}</option>
                   </>
                 ) : (
                   <>
-                    <option value="french">French (Fixed Monthly Payment)</option>
-                    <option value="german">German (Fixed Principal, Decreasing Payment)</option>
-                    <option value="interest_only">Interest-Only + Principal at End</option>
-                    <option value="bullet">Single Payment at Maturity (Simple Interest)</option>
+                    <option value="french">{t('debtForm.optFrench')}</option>
+                    <option value="german">{t('debtForm.optGerman')}</option>
+                    <option value="interest_only">{t('debtForm.optInterestOnly')}</option>
+                    <option value="bullet">{t('debtForm.optBulletInterest')}</option>
                   </>
                 )}
               </select>
@@ -548,7 +558,7 @@ export function DebtFormModal({
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="sm:col-span-2">
               <label htmlFor="debt-name" className="mb-1 block text-xs font-medium text-slate-300">
-                Loan / Debt Name
+                {t('debtForm.nameLabel')}
               </label>
               <input
                 id="debt-name"
@@ -557,14 +567,14 @@ export function DebtFormModal({
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Short-term Loan 8,500 or Auto Loan"
+                placeholder={t('debtForm.namePlaceholder')}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
               />
             </div>
 
             <div>
               <label htmlFor="debt-status" className="mb-1 block text-xs font-medium text-slate-300">
-                Initial Status
+                {t('debtForm.initialStatus')}
               </label>
               <select
                 id="debt-status"
@@ -573,9 +583,11 @@ export function DebtFormModal({
                 onChange={(e) => setStatus(e.target.value as DebtStatus)}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 outline-none focus:border-emerald-500 disabled:opacity-60"
               >
-                <option value="planned">Planned (Future Disbursement)</option>
-                <option value="active">Active (Already Disbursed)</option>
-                {editingProfile?.status === 'settled' && <option value="settled">Settled</option>}
+                <option value="planned">{t('debtForm.optPlanned')}</option>
+                <option value="active">{t('debtForm.optActive')}</option>
+                {editingProfile?.status === 'settled' && (
+                  <option value="settled">{t('debtForm.optSettled')}</option>
+                )}
               </select>
             </div>
           </div>
@@ -583,7 +595,7 @@ export function DebtFormModal({
           <div className="grid gap-3 sm:grid-cols-4">
             <div>
               <label htmlFor="debt-principal" className="mb-1 block text-xs font-medium text-slate-300">
-                Principal Amount
+                {t('debtForm.principalAmount')}
               </label>
               <input
                 id="debt-principal"
@@ -599,7 +611,7 @@ export function DebtFormModal({
 
             <div>
               <label htmlFor="debt-currency" className="mb-1 block text-xs font-medium text-slate-300">
-                Currency
+                {t('debtForm.currency')}
               </label>
               <input
                 id="debt-currency"
@@ -618,7 +630,7 @@ export function DebtFormModal({
 
             <div>
               <label htmlFor="debt-rate" className="mb-1 block text-xs font-medium text-slate-300">
-                Annual Rate (%)
+                {t('debtForm.annualRate')}
               </label>
               <input
                 id="debt-rate"
@@ -634,7 +646,7 @@ export function DebtFormModal({
 
             <div>
               <label htmlFor="debt-term" className="mb-1 block text-xs font-medium text-slate-300">
-                Term (Months)
+                {t('debtForm.termMonths')}
               </label>
               <input
                 id="debt-term"
@@ -653,7 +665,7 @@ export function DebtFormModal({
           <div className="grid gap-3 sm:grid-cols-3">
             <div>
               <label htmlFor="debt-disb-date" className="mb-1 block text-xs font-medium text-slate-300">
-                {status === 'planned' ? 'Expected Disbursement' : 'Disbursement Date'}
+                {status === 'planned' ? t('debtForm.expectedDisb') : t('debtForm.disbDate')}
               </label>
               <input
                 id="debt-disb-date"
@@ -667,7 +679,7 @@ export function DebtFormModal({
 
             <div>
               <label htmlFor="debt-first-pay" className="mb-1 block text-xs font-medium text-slate-300">
-                {scheduleType === 'bullet' ? 'Maturity / Due Date' : 'First Payment Date'}
+                {scheduleType === 'bullet' ? t('debtForm.maturityDate') : t('debtForm.firstPayDate')}
               </label>
               <input
                 id="debt-first-pay"
@@ -681,7 +693,7 @@ export function DebtFormModal({
 
             <div>
               <label htmlFor="debt-bank-acc" className="mb-1 block text-xs font-medium text-slate-300">
-                Default Bank / Cash Account
+                {t('debtForm.defaultBank')}
               </label>
               <select
                 id="debt-bank-acc"
@@ -689,7 +701,7 @@ export function DebtFormModal({
                 onChange={(e) => setDisbursementAccountId(e.target.value)}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 outline-none focus:border-emerald-500"
               >
-                <option value="">Select later…</option>
+                <option value="">{t('debtForm.selectLater')}</option>
                 {assetAccounts.map((acc) => (
                   <option key={acc.id} value={acc.id}>
                     {acc.name} ({acc.currency_unit})
@@ -702,7 +714,7 @@ export function DebtFormModal({
           <div className="grid gap-3 sm:grid-cols-3">
             <div>
               <label htmlFor="debt-ins-mode" className="mb-1 block text-xs font-medium text-slate-300">
-                Insurance / Fee
+                {t('debtForm.insuranceMode')}
               </label>
               <select
                 id="debt-ins-mode"
@@ -710,15 +722,17 @@ export function DebtFormModal({
                 onChange={(e) => setInsuranceMode(e.target.value as DebtInsuranceMode)}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 outline-none focus:border-emerald-500"
               >
-                <option value="none">None</option>
-                <option value="fixed_monthly">Fixed Monthly Amount</option>
-                <option value="percent_of_balance">% Monthly of Balance</option>
+                <option value="none">{t('debtForm.insNone')}</option>
+                <option value="fixed_monthly">{t('debtForm.insFixed')}</option>
+                <option value="percent_of_balance">{t('debtForm.insPercent')}</option>
               </select>
             </div>
 
             <div>
               <label htmlFor="debt-ins-val" className="mb-1 block text-xs font-medium text-slate-300">
-                {insuranceMode === 'percent_of_balance' ? 'Monthly % (e.g. 0.05)' : 'Monthly Amount'}
+                {insuranceMode === 'percent_of_balance'
+                  ? t('debtForm.insPercentLabel')
+                  : t('debtForm.insFixedLabel')}
               </label>
               <input
                 id="debt-ins-val"
@@ -733,7 +747,7 @@ export function DebtFormModal({
 
             <div>
               <label htmlFor="debt-prepay" className="mb-1 block text-xs font-medium text-slate-300">
-                On Extra Principal Payment
+                {t('debtForm.onExtraPrincipal')}
               </label>
               <select
                 id="debt-prepay"
@@ -741,20 +755,20 @@ export function DebtFormModal({
                 onChange={(e) => setPrepaymentMode(e.target.value as DebtPrepaymentMode)}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 outline-none focus:border-emerald-500"
               >
-                <option value="reduce_installment">Reduce Monthly Installment</option>
-                <option value="reduce_term">Reduce Loan Term</option>
+                <option value="reduce_installment">{t('debtForm.reduceInstallment')}</option>
+                <option value="reduce_term">{t('debtForm.reduceTerm')}</option>
               </select>
             </div>
           </div>
 
           {/* Categories section */}
           <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
-            <p className="text-xs font-semibold text-slate-200">Budget Categories</p>
+            <p className="text-xs font-semibold text-slate-200">{t('debtForm.budgetCategories')}</p>
 
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label htmlFor="debt-parent-cat" className="mb-1 block text-[11px] text-slate-400">
-                  Principal Parent (auto-creates subcategory)
+                  {t('debtForm.principalParent')}
                 </label>
                 <select
                   id="debt-parent-cat"
@@ -772,27 +786,21 @@ export function DebtFormModal({
               </div>
 
               <div className="rounded-lg border border-slate-800 bg-slate-900/60 px-3 py-2 text-[11px] text-slate-300">
-                <p className="font-medium text-slate-200">Interest &amp; Insurance Routing</p>
+                <p className="font-medium text-slate-200">{t('debtForm.routingTitle')}</p>
                 <p className="mt-1 text-slate-400">
-                  Interest → <span className="text-amber-300">Financing Costs → Loan Interest</span>
+                  {t('common.interest')} → <span className="text-amber-300">Financing Costs → Loan Interest</span>
                 </p>
                 <p className="text-slate-400">
-                  Insurance → <span className="text-amber-300">Financing Costs → Debt Insurance</span>
+                  {t('common.insurance')} → <span className="text-amber-300">Financing Costs → Debt Insurance</span>
                 </p>
-                <p className="mt-1 text-[10px] text-slate-500">
-                  Assigned automatically (created if missing).
-                </p>
+                <p className="mt-1 text-[10px] text-slate-500">{t('debtForm.routingNote')}</p>
               </div>
             </div>
 
             {interestMode === 'none' && scheduleType === 'bullet' && (
               <div className="flex items-start gap-2 rounded-lg border border-sky-500/25 bg-sky-500/5 px-3 py-2 text-[11px] text-sky-200/90">
                 <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-400" />
-                <span>
-                  0% single-payment loans default to a <strong>neutral transfer</strong> outside the operational
-                  monthly plan (since the disbursement is not counted as income). Any insurance fee is still
-                  budgeted under <strong>Financing Costs → Debt Insurance</strong>.
-                </span>
+                <span>{t('debtForm.bulletHint')}</span>
               </div>
             )}
 
@@ -804,7 +812,7 @@ export function DebtFormModal({
                   onChange={(e) => setLinkGoalOnPayment(e.target.checked)}
                   className="rounded border-slate-600 bg-slate-950 text-emerald-500 focus:ring-emerald-500"
                 />
-                Count principal toward Debt Goal category in Annual Plan
+                {t('debtForm.linkGoalLabel')}
               </label>
               <label className="inline-flex cursor-pointer items-center gap-2">
                 <input
@@ -813,21 +821,21 @@ export function DebtFormModal({
                   onChange={(e) => setAutoSyncPlan(e.target.checked)}
                   className="rounded border-slate-600 bg-slate-950 text-emerald-500 focus:ring-emerald-500"
                 />
-                Sync schedule to Annual Plan on save
+                {t('debtForm.autoSyncLabel')}
               </label>
             </div>
           </div>
 
           <div>
             <label htmlFor="debt-note" className="mb-1 block text-xs font-medium text-slate-300">
-              Note (optional)
+              {t('common.noteOptional')}
             </label>
             <input
               id="debt-note"
               type="text"
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="Lender, reference, or terms..."
+              placeholder={t('debtForm.notePlaceholder')}
               className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 outline-none focus:border-emerald-500"
             />
           </div>
@@ -837,12 +845,17 @@ export function DebtFormModal({
             <div className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span id="debt-preview-caption" className="font-semibold text-slate-200">
-                  Schedule Preview ({preview.installments.length}{' '}
-                  {preview.installments.length === 1 ? 'payment' : 'payments'})
+                  {t(
+                    preview.installments.length === 1
+                      ? 'debtForm.previewTitleOne'
+                      : 'debtForm.previewTitleMany',
+                    { count: preview.installments.length },
+                  )}
                 </span>
                 <span className="font-mono text-[11px] text-slate-400">
-                  Interest: {formatAmount(preview.totalInterest, 2, currencyUnit)} · Insurance:{' '}
-                  {formatAmount(preview.totalInsurance, 2, currencyUnit)} · Total:{' '}
+                  {t('common.interest')}: {formatAmount(preview.totalInterest, 2, currencyUnit)} ·{' '}
+                  {t('common.insurance')}: {formatAmount(preview.totalInsurance, 2, currencyUnit)} ·{' '}
+                  {t('common.total')}:{' '}
                   <strong className="text-slate-100">
                     {formatAmount(preview.totalPayment, 2, currencyUnit)}
                   </strong>
@@ -859,12 +872,12 @@ export function DebtFormModal({
                   <thead className="sticky top-0 bg-slate-900 text-slate-400">
                     <tr>
                       <th className="px-2.5 py-2 font-medium">#</th>
-                      <th className="px-2.5 py-2 font-medium">Date</th>
-                      <th className="px-2.5 py-2 text-right font-medium">Principal</th>
-                      <th className="px-2.5 py-2 text-right font-medium">Interest</th>
-                      <th className="px-2.5 py-2 text-right font-medium">Insurance</th>
-                      <th className="px-2.5 py-2 text-right font-medium">Total</th>
-                      <th className="px-2.5 py-2 text-right font-medium">Balance</th>
+                      <th className="px-2.5 py-2 font-medium">{t('common.date')}</th>
+                      <th className="px-2.5 py-2 text-right font-medium">{t('common.principal')}</th>
+                      <th className="px-2.5 py-2 text-right font-medium">{t('common.interest')}</th>
+                      <th className="px-2.5 py-2 text-right font-medium">{t('common.insurance')}</th>
+                      <th className="px-2.5 py-2 text-right font-medium">{t('common.total')}</th>
+                      <th className="px-2.5 py-2 text-right font-medium">{t('common.balance')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/70 text-slate-300">
@@ -899,14 +912,18 @@ export function DebtFormModal({
               onClick={onClose}
               className="rounded-lg border border-slate-700 bg-slate-900 px-4 py-2 text-xs font-medium text-slate-300 transition hover:bg-slate-800"
             >
-              Cancel
+              {t('common.cancel')}
             </button>
             <button
               type="submit"
               disabled={saving}
               className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-60"
             >
-              {saving ? 'Saving…' : editingProfile ? 'Save Changes' : 'Create Loan Plan'}
+              {saving
+                ? t('common.saving')
+                : editingProfile
+                  ? t('common.saveChanges')
+                  : t('debtForm.createBtn')}
             </button>
           </div>
         </form>

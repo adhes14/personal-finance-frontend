@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { MonthlyEvolutionPoint } from '../domain/dashboard';
 import { formatAmount } from '../domain/decimal';
+import { useI18n } from '../i18n/I18nContext';
 
 type SeriesFilter = 'both' | 'income' | 'expense';
 
@@ -17,6 +18,7 @@ export function AnnualEvolutionChart({
   year,
   highlightedMonths = [],
 }: AnnualEvolutionChartProps) {
+  const { t } = useI18n();
   const [seriesFilter, setSeriesFilter] = useState<SeriesFilter>('both');
   const [hoveredMonth, setHoveredMonth] = useState<number | null>(null);
 
@@ -66,19 +68,19 @@ export function AnnualEvolutionChart({
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="text-sm font-semibold text-slate-100">
-            Annual Evolution ({year})
+            {t('chart.title', { year })}
           </h3>
           <p className="mt-0.5 text-xs text-slate-400">
-            Month-by-month Planned vs. Actual comparison in {baseCurrency}
+            {t('chart.subtitle', { base: baseCurrency })}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-800 bg-slate-950/70 p-1 text-xs">
           {(
             [
-              ['both', 'Income & Expenses'],
-              ['income', 'Income'],
-              ['expense', 'Expenses'],
+              ['both', t('chart.both')],
+              ['income', t('chart.income')],
+              ['expense', t('chart.expense')],
             ] as Array<[SeriesFilter, string]>
           ).map(([value, label]) => (
             <button
@@ -103,11 +105,11 @@ export function AnnualEvolutionChart({
           <>
             <span className="inline-flex items-center gap-1.5">
               <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500/30 ring-1 ring-emerald-400/50" />
-              Planned Income
+              {t('chart.plannedIncome')}
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="h-2.5 w-2.5 rounded-sm bg-emerald-400" />
-              Actual Income
+              {t('chart.actualIncome')}
             </span>
           </>
         )}
@@ -115,11 +117,11 @@ export function AnnualEvolutionChart({
           <>
             <span className="inline-flex items-center gap-1.5">
               <span className="h-2.5 w-2.5 rounded-sm bg-rose-500/30 ring-1 ring-rose-400/50" />
-              Planned Expense
+              {t('chart.plannedExpense')}
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="h-2.5 w-2.5 rounded-sm bg-rose-400" />
-              Actual Expense
+              {t('chart.actualExpense')}
             </span>
           </>
         )}
@@ -127,7 +129,7 @@ export function AnnualEvolutionChart({
 
       {!hasAnyData ? (
         <div className="flex h-48 items-center justify-center rounded-xl border border-dashed border-slate-800 text-xs text-slate-500">
-          Add annual plans or log transactions in {year} to populate the 12-month chart.
+          {t('chart.empty', { year })}
         </div>
       ) : (
         <div className="space-y-3">
@@ -136,21 +138,21 @@ export function AnnualEvolutionChart({
               viewBox={`0 0 ${chartWidth} ${chartHeight}`}
               className="h-auto w-full min-w-[600px]"
               role="img"
-              aria-label={`Annual evolution chart comparing planned and actual income and expenses for ${year}`}
+              aria-label={t('chart.aria', { year })}
             >
               {/* Horizontal gridlines */}
-              {yTicks.map((t) => {
-                const y = padTop + plotH * (1 - t);
-                const val = maxValue * t;
+              {yTicks.map((tick) => {
+                const y = padTop + plotH * (1 - tick);
+                const val = maxValue * tick;
                 return (
-                  <g key={t}>
+                  <g key={tick}>
                     <line
                       x1={padLeft}
                       x2={chartWidth - padRight}
                       y1={y}
                       y2={y}
                       stroke="rgb(51 65 85 / 0.45)"
-                      strokeDasharray={t === 0 ? undefined : '3 3'}
+                      strokeDasharray={tick === 0 ? undefined : '3 3'}
                     />
                     <text
                       x={padLeft - 8}
@@ -211,15 +213,14 @@ export function AnnualEvolutionChart({
                     key={point.month}
                     tabIndex={0}
                     role="button"
-                    aria-label={`${point.label} ${year}: Income actual ${formatAmount(
-                      point.actualIncome,
-                      2,
-                      baseCurrency,
-                    )} vs planned ${formatAmount(point.plannedIncome, 2, baseCurrency)}; Expense actual ${formatAmount(
-                      point.actualExpense,
-                      2,
-                      baseCurrency,
-                    )} vs planned ${formatAmount(point.plannedExpense, 2, baseCurrency)}`}
+                    aria-label={t('chart.barAria', {
+                      month: point.label,
+                      year,
+                      actualInc: formatAmount(point.actualIncome, 2, baseCurrency),
+                      plannedInc: formatAmount(point.plannedIncome, 2, baseCurrency),
+                      actualExp: formatAmount(point.actualExpense, 2, baseCurrency),
+                      plannedExp: formatAmount(point.plannedExpense, 2, baseCurrency),
+                    })}
                     onMouseEnter={() => setHoveredMonth(point.month)}
                     onMouseLeave={() => setHoveredMonth(null)}
                     onFocus={() => setHoveredMonth(point.month)}
@@ -285,13 +286,13 @@ export function AnnualEvolutionChart({
                 </span>
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px]">
                   <span className="text-emerald-300">
-                    Inc: {formatAmount(activePoint.actualIncome, 2, baseCurrency)} /{' '}
+                    {t('chart.incShort')}: {formatAmount(activePoint.actualIncome, 2, baseCurrency)} /{' '}
                     <span className="text-slate-400">
                       {formatAmount(activePoint.plannedIncome, 2)}
                     </span>
                   </span>
                   <span className="text-rose-300">
-                    Exp: {formatAmount(activePoint.actualExpense, 2, baseCurrency)} /{' '}
+                    {t('chart.expShort')}: {formatAmount(activePoint.actualExpense, 2, baseCurrency)} /{' '}
                     <span className="text-slate-400">
                       {formatAmount(activePoint.plannedExpense, 2)}
                     </span>
@@ -301,14 +302,12 @@ export function AnnualEvolutionChart({
                       activePoint.actualNet >= 0 ? 'text-sky-300' : 'text-amber-300'
                     }
                   >
-                    Net: {formatAmount(activePoint.actualNet, 2, baseCurrency)}
+                    {t('chart.netShort')}: {formatAmount(activePoint.actualNet, 2, baseCurrency)}
                   </span>
                 </div>
               </>
             ) : (
-              <span className="text-slate-500">
-                Hover or focus any month bar to inspect Planned vs. Actual values.
-              </span>
+              <span className="text-slate-500">{t('chart.hoverHint')}</span>
             )}
           </div>
         </div>

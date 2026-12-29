@@ -15,25 +15,34 @@ import {
   Wallet,
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
+import type { TranslationKey } from '../i18n';
+import { useI18n } from '../i18n/I18nContext';
+import { LanguageSelector } from './LanguageSelector';
 import { PwaInstallBanner } from './PwaInstallBanner';
 import { QuickAddFab } from './QuickAddFab';
 import { QuickAddTransactionModal } from './QuickAddTransactionModal';
 import { SyncStatusBadge } from './SyncStatusBadge';
 
-const NAV_ITEMS = [
-  { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
-  { to: '/planning', label: 'Planning', icon: CalendarRange, end: false },
-  { to: '/debts', label: 'Debts', icon: Landmark, end: false },
-  { to: '/transactions', label: 'Transactions', icon: ArrowLeftRight, end: false },
-  { to: '/recurring', label: 'Recurring', icon: Repeat, end: false },
-  { to: '/reconcile', label: 'Reconcile', icon: Scale, end: false },
-  { to: '/accounts', label: 'Accounts', icon: Wallet, end: false },
-  { to: '/categories', label: 'Categories', icon: FolderTree, end: false },
-  { to: '/currencies', label: 'Currencies', icon: Coins, end: false },
+const NAV_ITEMS: Array<{
+  to: string;
+  labelKey: TranslationKey;
+  icon: typeof LayoutDashboard;
+  end: boolean;
+}> = [
+  { to: '/', labelKey: 'nav.dashboard', icon: LayoutDashboard, end: true },
+  { to: '/planning', labelKey: 'nav.planning', icon: CalendarRange, end: false },
+  { to: '/debts', labelKey: 'nav.debts', icon: Landmark, end: false },
+  { to: '/transactions', labelKey: 'nav.transactions', icon: ArrowLeftRight, end: false },
+  { to: '/recurring', labelKey: 'nav.recurring', icon: Repeat, end: false },
+  { to: '/reconcile', labelKey: 'nav.reconcile', icon: Scale, end: false },
+  { to: '/accounts', labelKey: 'nav.accounts', icon: Wallet, end: false },
+  { to: '/categories', labelKey: 'nav.categories', icon: FolderTree, end: false },
+  { to: '/currencies', labelKey: 'nav.currencies', icon: Coins, end: false },
 ];
 
 export function AppLayout({ children }: { children: ReactNode }) {
   const { user, logout, sessionExpired, sessionExpiredMessage } = useAuth();
+  const { t } = useI18n();
   const navigate = useNavigate();
 
   return (
@@ -56,8 +65,8 @@ export function AppLayout({ children }: { children: ReactNode }) {
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <h1 className="truncate text-sm font-semibold tracking-tight text-slate-100">
-                  <span className="sm:hidden">Finances</span>
-                  <span className="hidden sm:inline">Personal Finance</span>
+                  <span className="sm:hidden">{t('app.shortTitle')}</span>
+                  <span className="hidden sm:inline">{t('app.title')}</span>
                 </h1>
                 <span
                   data-testid="app-version-badge"
@@ -66,14 +75,15 @@ export function AppLayout({ children }: { children: ReactNode }) {
                   v{__APP_VERSION__}
                 </span>
               </div>
-              <p className="hidden text-[11px] text-slate-400 sm:block">Offline-first PWA</p>
+              <p className="hidden text-[11px] text-slate-400 sm:block">{t('app.subtitle')}</p>
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
             <SyncStatusBadge />
+            <LanguageSelector compact />
             {user && (
-              <div className="hidden items-center gap-2 border-l border-slate-800 pl-3 text-xs text-slate-400 md:flex">
+              <div className="hidden items-center gap-2 border-l border-slate-800 pl-3 text-xs text-slate-400 lg:flex">
                 <span>{user.email}</span>
               </div>
             )}
@@ -81,16 +91,16 @@ export function AppLayout({ children }: { children: ReactNode }) {
               type="button"
               onClick={() => void logout()}
               className="inline-flex min-h-9 min-w-9 items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300 sm:min-h-0 sm:min-w-0"
-              title="Log out and wipe local IndexedDB data"
-              aria-label="Logout"
+              title={t('nav.logoutTitle')}
+              aria-label={t('nav.logout')}
             >
               <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Logout</span>
+              <span className="hidden sm:inline">{t('nav.logout')}</span>
             </button>
           </div>
         </div>
 
-        <nav aria-label="Primary navigation" className="border-t border-slate-800/70 bg-slate-950/80">
+        <nav aria-label={t('nav.aria')} className="border-t border-slate-800/70 bg-slate-950/80">
           <div
             className="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-4 py-1.5"
             style={{
@@ -98,7 +108,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
               paddingRight: 'max(1rem, env(safe-area-inset-right, 0px))',
             }}
           >
-            {NAV_ITEMS.map(({ to, label, icon: Icon, end }) => (
+            {NAV_ITEMS.map(({ to, labelKey, icon: Icon, end }) => (
               <NavLink
                 key={to}
                 to={to}
@@ -112,7 +122,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
                 }
               >
                 <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{label}</span>
+                <span>{t(labelKey)}</span>
               </NavLink>
             ))}
           </div>
@@ -135,14 +145,14 @@ export function AppLayout({ children }: { children: ReactNode }) {
           >
             <div className="flex items-center gap-2">
               <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
-              <span>{sessionExpiredMessage ?? 'Session expired. Please sign in again.'}</span>
+              <span>{sessionExpiredMessage ?? t('auth.sessionExpired')}</span>
             </div>
             <button
               type="button"
               onClick={() => navigate('/login')}
               className="rounded-lg border border-amber-400/40 bg-amber-500/20 px-3 py-1 font-medium text-amber-100 transition hover:bg-amber-500/30"
             >
-              Sign in
+              {t('auth.signIn')}
             </button>
           </div>
         )}

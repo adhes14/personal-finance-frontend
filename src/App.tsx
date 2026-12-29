@@ -2,6 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './auth/AuthContext';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { QuickAddProvider } from './components/QuickAddContext';
+import { I18nProvider } from './i18n/I18nContext';
 import { AccountsPage } from './pages/AccountsPage';
 import { CategoriesPage } from './pages/CategoriesPage';
 import { CurrenciesPage } from './pages/CurrenciesPage';
@@ -19,11 +20,12 @@ import { SyncProvider } from './sync/SyncContext';
 
 export function App() {
   return (
-    <BrowserRouter basename={import.meta.env.BASE_URL}>
-      <SyncProvider>
-        <AuthProvider>
-          <QuickAddProvider>
-            <Routes>
+    <I18nProvider>
+      <BrowserRouter basename={import.meta.env.BASE_URL}>
+        <SyncProvider>
+          <AuthProvider>
+            <QuickAddProvider>
+              <Routes>
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
               <Route path="/forgot-password" element={<ForgotPasswordPage />} />
@@ -101,10 +103,11 @@ export function App() {
                 }
               />
               <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
-          </QuickAddProvider>
-        </AuthProvider>
-      </SyncProvider>
-    </BrowserRouter>
+              </Routes>
+            </QuickAddProvider>
+          </AuthProvider>
+        </SyncProvider>
+      </BrowserRouter>
+    </I18nProvider>
   );
 }
