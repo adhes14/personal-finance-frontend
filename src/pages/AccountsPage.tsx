@@ -29,6 +29,7 @@ import {
   normalizeDecimalString,
   validateDecimalInput,
 } from '../domain/decimal';
+import { computeReservedSavingsByAccount } from '../domain/monthlyClose';
 import { computeAccountBalances } from '../domain/transactions';
 import type { Account, AccountType } from '../types/domain';
 
@@ -88,9 +89,20 @@ export function AccountsPage() {
     [],
   );
 
+  const categories = useLiveQuery(
+    () => db.categories.filter((c) => c.deleted_at === null).toArray(),
+    [],
+    [],
+  );
+
   const liveBalances = useMemo(
     () => computeAccountBalances(allAccounts, transactions),
     [allAccounts, transactions],
+  );
+
+  const reservedByAcc = useMemo(
+    () => computeReservedSavingsByAccount(allAccounts, categories, transactions),
+    [allAccounts, categories, transactions],
   );
 
   const summary = useMemo(() => {
@@ -507,6 +519,16 @@ export function AccountsPage() {
                       <p className="font-mono text-base font-semibold text-slate-100">
                         {formatAmount(currentBalance, account.precision, account.currency_unit)}
                       </p>
+                      {(account.type === 'bank' || account.type === 'cash') &&
+                        (reservedByAcc.get(account.id) ?? 0) > 0 && (
+                          <p className="mt-1 font-mono text-[10px] text-sky-300">
+                            Reserved: {formatAmount(reservedByAcc.get(account.id) ?? 0, account.precision, account.currency_unit)}
+                            {' · '}
+                            <span className="text-slate-300">
+                              Available: {formatAmount(currentBalance - (reservedByAcc.get(account.id) ?? 0), account.precision, account.currency_unit)}
+                            </span>
+                          </p>
+                        )}
                       {hasTxDelta && (
                         <p className="font-mono text-[10px] text-slate-500">
                           Initial: {formatAmount(account.initial_balance, account.precision, account.currency_unit)}

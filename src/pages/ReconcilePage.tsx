@@ -36,6 +36,7 @@ import {
   getReconciliationHealth,
   type ReconciliationHealthStatus,
 } from '../domain/reconciliation';
+import { computeReservedSavingsByAccount } from '../domain/monthlyClose';
 import { computeAccountBalances } from '../domain/transactions';
 import type { Account, ReconciliationCheckpoint } from '../types/domain';
 
@@ -97,6 +98,11 @@ export function ReconcilePage() {
     [],
     [],
   );
+  const categories = useLiveQuery(
+    () => db.categories.filter((c) => c.deleted_at === null).toArray(),
+    [],
+    [],
+  );
 
   const activeAccounts = useMemo(
     () =>
@@ -110,6 +116,10 @@ export function ReconcilePage() {
   const liveBalances = useMemo(
     () => computeAccountBalances(accounts, transactions),
     [accounts, transactions],
+  );
+  const reservedByAcc = useMemo(
+    () => computeReservedSavingsByAccount(accounts, categories, transactions),
+    [accounts, categories, transactions],
   );
   const latestCheckpoints = useMemo(
     () => getLatestCheckpointByAccount(checkpoints),
@@ -423,7 +433,17 @@ export function ReconcilePage() {
                           {ACCOUNT_TYPE_LABELS[acc.type]}
                         </td>
                         <td className="px-4 py-3 text-right font-mono font-semibold text-slate-100">
-                          {formatAmount(sysBal, acc.precision, acc.currency_unit)}
+                          <div>{formatAmount(sysBal, acc.precision, acc.currency_unit)}</div>
+                          {(acc.type === 'bank' || acc.type === 'cash') &&
+                            (reservedByAcc.get(acc.id) ?? 0) > 0 && (
+                              <div className="mt-0.5 text-[10px] font-normal text-sky-300">
+                                Reserved: {formatAmount(reservedByAcc.get(acc.id) ?? 0, acc.precision, acc.currency_unit)}
+                                {' · '}
+                                <span className="text-slate-400">
+                                  Avail: {formatAmount(sysBal - (reservedByAcc.get(acc.id) ?? 0), acc.precision, acc.currency_unit)}
+                                </span>
+                              </div>
+                            )}
                         </td>
                         <td className="px-4 py-3 text-right font-mono text-slate-400">
                           {isSameCurrency

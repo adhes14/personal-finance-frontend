@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import type { AnnualPlan, Category } from '../types/domain';
 import {
   buildAnnualPlanIndex,
+  buildClearCategoryYearBatch,
   buildCopyYearBatch,
   buildDefaultPlanBatch,
   buildMonthOverrideRecord,
   computeAnnualGridSummaries,
+  computePlannedSavingsProjection,
 } from './annualPlan';
 
 function makeCat(
@@ -167,5 +169,52 @@ describe('annualPlan domain logic', () => {
     expect(copied).toHaveLength(11);
     expect(copied.every((p) => p.year === 2026)).toBe(true);
     expect(copied.find((p) => p.month === 1)).toBeUndefined();
+  });
+
+  it('clears a category year back to 0 and wipes overrides', () => {
+    const initial = buildDefaultPlanBatch({
+      userId: 'u1',
+      categoryId: 'cat-food',
+      year: 2026,
+      amount: '500',
+      existingPlans: [],
+    });
+    const plans = initial.map((p) =>
+      p.month === 3 ? { ...p, planned_amount: '800.00', is_override: true } : p,
+    );
+
+    const cleared = buildClearCategoryYearBatch({
+      userId: 'u1',
+      categoryId: 'cat-food',
+      year: 2026,
+      existingPlans: plans,
+    });
+
+    expect(cleared).toHaveLength(12);
+    expect(cleared.every((p) => p.planned_amount === '0.00' && p.is_override === false)).toBe(true);
+  });
+
+  it('projects savings balance across months and flags shortfalls', () => {
+    const categories: Category[] = [
+      makeCat('inc', 'Salary', 'income', null, 10),
+      makeCat('exp', 'Expenses', 'expense', null, 10),
+      makeCat('sav', 'Savings', 'savings', null, 10),
+    ];
+    const plans: AnnualPlan[] = [
+      ...buildDefaultPlanBatch({ userId: 'u1', categoryId: 'inc', year: 2026, amount: '1000', existingPlans: [] }),
+      ...buildDefaultPlanBatch({ userId: 'u1', categoryId: 'exp', year: 2026, amount: '1200', existingPlans: [] }),
+      ...buildDefaultPlanBatch({ userId: 'u1', categoryId: 'sav', year: 2026, amount: '100', existingPlans: [] }),
+    ];
+    const index = buildAnnualPlanIndex(plans, 2026);
+    const summaries = computeAnnualGridSummaries(categories, index);
+
+    // Starting savings pool = 500; monthly flow = sav(100) + net(1000-1200-100 = -300) = -200/mo
+    const proj = computePlannedSavingsProjection(500, summaries);
+    expect(proj.projectedBalanceMonths[0]).toBe(300); // Jan
+    expect(proj.projectedBalanceMonths[1]).toBe(100); // Feb
+    expect(proj.projectedBalanceMonths[2]).toBe(-100); // Mar -> shortfall!
+    expect(proj.hasShortfallMonths[2]).toBe(true);
+    expect(proj.shortfallMonthCount).toBe(10); // Mar..Dec
+    expect(proj.endingBalance).toBe(-1900);
   });
 });

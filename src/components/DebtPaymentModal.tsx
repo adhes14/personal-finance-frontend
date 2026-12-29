@@ -8,15 +8,17 @@ import {
   buildDebtPaymentTransactions,
   type DebtProgress,
 } from '../domain/debts';
+import { resolveOrBuildFinancingCostCategories } from '../domain/defaultCategories';
 import { formatAmount, resolveExchangeRate } from '../domain/decimal';
 import { getCurrentYearMonth, getTodayDateInputValue, isDualUnitTransfer } from '../domain/transactions';
-import type { Account, AnnualPlan, DebtProfile, ExchangeRate, Transaction } from '../types/domain';
+import type { Account, AnnualPlan, Category, DebtProfile, ExchangeRate, Transaction } from '../types/domain';
 
 interface DebtPaymentModalProps {
   isOpen: boolean;
   mode: 'payment' | 'settle';
   progress: DebtProgress | null;
   accounts: Account[];
+  categories: Category[];
   debtProfiles: DebtProfile[];
   annualPlans: AnnualPlan[];
   transactions: Transaction[];
@@ -30,6 +32,7 @@ export function DebtPaymentModal({
   mode,
   progress,
   accounts,
+  categories,
   debtProfiles,
   annualPlans,
   transactions,
@@ -144,9 +147,33 @@ export function DebtPaymentModal({
     setSaving(true);
 
     try {
+      const now = new Date().toISOString();
+      const extraWrites: MultiTableWrite[] = [];
+      let effectiveProfile = progress.profile;
+      let profilePatched = false;
+
+      if (iNum > 0 || sNum > 0) {
+        const financingCats = resolveOrBuildFinancingCostCategories(user.id, categories, now);
+        for (const catRec of financingCats.created) {
+          extraWrites.push({ table: 'categories', record: catRec });
+        }
+        if (
+          effectiveProfile.interest_category_id !== financingCats.interest.id ||
+          effectiveProfile.insurance_category_id !== financingCats.insurance.id
+        ) {
+          effectiveProfile = {
+            ...effectiveProfile,
+            interest_category_id: financingCats.interest.id,
+            insurance_category_id: financingCats.insurance.id,
+            updated_at: now,
+          };
+          profilePatched = true;
+        }
+      }
+
       const built = buildDebtPaymentTransactions({
         userId: user.id,
-        profile: progress.profile,
+        profile: effectiveProfile,
         debtAccount,
         sourceAccount,
         principalAmount,
@@ -170,21 +197,25 @@ export function DebtPaymentModal({
         return;
       }
 
-      const writes: MultiTableWrite[] = built.transactions.map((tx) => ({
-        table: 'transactions',
-        record: tx,
-      }));
-      if (built.updatedProfile) {
-        writes.push({ table: 'debtProfiles', record: built.updatedProfile });
+      const writes: MultiTableWrite[] = [
+        ...extraWrites,
+        ...built.transactions.map((tx) => ({
+          table: 'transactions' as const,
+          record: tx,
+        })),
+      ];
+      const finalProfile = built.updatedProfile ?? (profilePatched ? effectiveProfile : undefined);
+      if (finalProfile) {
+        writes.push({ table: 'debtProfiles', record: finalProfile });
       }
       if (built.updatedAccount) {
         writes.push({ table: 'accounts', record: built.updatedAccount });
       }
 
       // Re-sync Annual Plan when auto_sync_plan is enabled (handles prepayments & settlements)
-      if (progress.profile.auto_sync_plan) {
-        const nextProfiles = built.updatedProfile
-          ? debtProfiles.map((p) => (p.id === built.updatedProfile!.id ? built.updatedProfile! : p))
+      if (effectiveProfile.auto_sync_plan) {
+        const nextProfiles = finalProfile
+          ? debtProfiles.map((p) => (p.id === finalProfile.id ? finalProfile : p))
           : debtProfiles;
         const nextAccounts = built.updatedAccount
           ? accounts.map((a) => (a.id === built.updatedAccount!.id ? built.updatedAccount! : a))
@@ -193,9 +224,9 @@ export function DebtPaymentModal({
         const ym = getCurrentYearMonth();
         const clearCats = built.updatedProfile
           ? [
-              progress.profile.principal_category_id,
-              progress.profile.interest_category_id,
-              progress.profile.insurance_category_id,
+              effectiveProfile.principal_category_id,
+              effectiveProfile.interest_category_id,
+              effectiveProfile.insurance_category_id,
             ].filter((x): x is string => Boolean(x))
           : [];
 
@@ -219,8 +250,8 @@ export function DebtPaymentModal({
       await saveLocalRecordsMultiTable(writes, db);
       onSaved(
         willSettle
-          ? `Debt "${progress.profile.name}" settled in full${archiveOnSettle ? ' and account archived' : ''}.`
-          : `Payment logged for "${progress.profile.name}" (${built.transactions.length} ledger ${built.transactions.length === 1 ? 'entry' : 'entries'}).`,
+          ? `Debt "${effectiveProfile.name}" settled in full${archiveOnSettle ? ' and account archived' : ''}.`
+          : `Payment logged for "${effectiveProfile.name}" (${built.transactions.length} ledger ${built.transactions.length === 1 ? 'entry' : 'entries'}).`,
       );
       onClose();
     } catch (err) {

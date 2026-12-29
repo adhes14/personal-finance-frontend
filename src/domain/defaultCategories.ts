@@ -102,22 +102,22 @@ export async function seedStarterCategoriesLocally(
 }
 
 /**
- * Ensures "Financing Costs" -> "Loan Interest" & "Debt Insurance" expense categories exist
- * for users registered before debt management was added.
+ * Pure helper that resolves or constructs "Financing Costs" -> "Loan Interest" & "Debt Insurance"
+ * expense categories without performing DB writes, so callers can persist them atomically
+ * alongside debt profiles or payments.
  */
-export async function ensureFinancingCostCategories(
+export function resolveOrBuildFinancingCostCategories(
   userId: string,
   existingCategories: Category[],
-  database: FinanceDatabase = db,
-): Promise<{
+  now = new Date().toISOString(),
+): {
   parent: Category;
   interest: Category;
   insurance: Category;
   created: Category[];
-}> {
+} {
   const active = existingCategories.filter((c) => c.deleted_at === null && c.type === 'expense');
   const norm = (s: string) => s.trim().toLowerCase();
-  const now = new Date().toISOString();
   const created: Category[] = [];
 
   let parent = active.find((c) => c.parent_id === null && norm(c.name) === 'financing costs');
@@ -138,6 +138,9 @@ export async function ensureFinancingCostCategories(
       deleted_at: null,
     };
     created.push(parent);
+  } else if (parent.is_archived) {
+    parent = { ...parent, is_archived: false, updated_at: now };
+    created.push(parent);
   }
 
   let interest = active.find(
@@ -156,6 +159,9 @@ export async function ensureFinancingCostCategories(
       updated_at: now,
       deleted_at: null,
     };
+    created.push(interest);
+  } else if (interest.is_archived) {
+    interest = { ...interest, is_archived: false, updated_at: now };
     created.push(interest);
   }
 
@@ -176,12 +182,35 @@ export async function ensureFinancingCostCategories(
       deleted_at: null,
     };
     created.push(insurance);
-  }
-
-  if (created.length > 0) {
-    await saveLocalRecordsBatch('categories', created, database);
+  } else if (insurance.is_archived) {
+    insurance = { ...insurance, is_archived: false, updated_at: now };
+    created.push(insurance);
   }
 
   return { parent, interest, insurance, created };
 }
+
+/**
+ * Ensures "Financing Costs" -> "Loan Interest" & "Debt Insurance" expense categories exist
+ * for users registered before debt management was added.
+ */
+export async function ensureFinancingCostCategories(
+  userId: string,
+  existingCategories: Category[],
+  database: FinanceDatabase = db,
+): Promise<{
+  parent: Category;
+  interest: Category;
+  insurance: Category;
+  created: Category[];
+}> {
+  const result = resolveOrBuildFinancingCostCategories(userId, existingCategories);
+
+  if (result.created.length > 0) {
+    await saveLocalRecordsBatch('categories', result.created, database);
+  }
+
+  return result;
+}
+
 

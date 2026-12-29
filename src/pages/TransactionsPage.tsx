@@ -5,6 +5,7 @@ import {
   ArrowDownLeft,
   ArrowLeftRight,
   ArrowUpRight,
+  CalendarCheck2,
   ChevronLeft,
   ChevronRight,
   Pencil,
@@ -14,14 +15,17 @@ import {
   Search,
   Trash2,
   TrendingUp,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { AppLayout } from '../components/AppLayout';
+import { MonthlyCloseModal } from '../components/MonthlyCloseModal';
 import { useQuickAdd } from '../components/QuickAddContext';
 import { db } from '../db/database';
 import { softDeleteLocalRecord } from '../db/mutations';
 import { MONTH_LABELS_FULL } from '../domain/annualPlan';
 import { formatAmount, formatRatePreview } from '../domain/decimal';
+import { indexMonthlyClosesForYear } from '../domain/monthlyClose';
 import {
   formatCategoryPath,
   getCurrentYearMonth,
@@ -42,6 +46,8 @@ export function TransactionsPage() {
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
   const [accountFilter, setAccountFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [closeModalOpen, setCloseModalOpen] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const accounts = useLiveQuery(
     () => db.accounts.filter((a) => a.deleted_at === null).toArray(),
@@ -58,6 +64,17 @@ export function TransactionsPage() {
     [],
     [],
   );
+  const exchangeRates = useLiveQuery(
+    () => db.exchangeRates.filter((r) => r.deleted_at === null).toArray(),
+    [],
+    [],
+  );
+
+  const closesForYear = useMemo(
+    () => indexMonthlyClosesForYear(transactions, selectedYM.year),
+    [transactions, selectedYM.year],
+  );
+  const isSelectedMonthClosed = (closesForYear.get(selectedYM.month)?.length ?? 0) > 0;
 
   const accountById = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
 
@@ -134,7 +151,15 @@ export function TransactionsPage() {
       <div className="space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h2 className="text-lg font-semibold text-slate-100">Transactions</h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-lg font-semibold text-slate-100">Transactions</h2>
+              {isSelectedMonthClosed && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                  <CalendarCheck2 className="h-3 w-3" />
+                  Closed
+                </span>
+              )}
+            </div>
             <p className="mt-0.5 text-xs text-slate-400">
               Track monthly income, expenses, neutral transfers, and goal-linked allocations with frozen historical rates.
             </p>
@@ -173,6 +198,19 @@ export function TransactionsPage() {
 
             <button
               type="button"
+              onClick={() => setCloseModalOpen(true)}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                isSelectedMonthClosed
+                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+                  : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-emerald-500/40 hover:text-emerald-300'
+              }`}
+            >
+              <CalendarCheck2 className="h-3.5 w-3.5" />
+              {isSelectedMonthClosed ? 'Closing Details' : 'Close Month'}
+            </button>
+
+            <button
+              type="button"
               onClick={() =>
                 openCreate({
                   defaultType: 'expense',
@@ -189,6 +227,20 @@ export function TransactionsPage() {
             </button>
           </div>
         </div>
+
+        {notice && (
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
+            <span>{notice}</span>
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              aria-label="Dismiss notice"
+              className="opacity-70 hover:opacity-100"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
 
         {/* Monthly Summary Cards */}
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -459,6 +511,17 @@ export function TransactionsPage() {
           )}
         </div>
       </div>
+      <MonthlyCloseModal
+        isOpen={closeModalOpen}
+        year={selectedYM.year}
+        month={selectedYM.month}
+        accounts={accounts}
+        categories={categories}
+        transactions={transactions}
+        exchangeRates={exchangeRates}
+        onClose={() => setCloseModalOpen(false)}
+        onSaved={(msg) => setNotice(msg)}
+      />
     </AppLayout>
   );
 }

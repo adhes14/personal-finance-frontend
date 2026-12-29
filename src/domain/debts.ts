@@ -1,6 +1,8 @@
+import type { MultiTableWrite } from '../db/mutations';
 import type {
   Account,
   AnnualPlan,
+  Category,
   DebtInsuranceMode,
   DebtProfile,
   DebtScheduleType,
@@ -1141,3 +1143,199 @@ export function buildDebtPaymentTransactions(input: BuildDebtPaymentInput): Buil
     updatedAccount,
   };
 }
+
+export interface BuildDebtDeletionParams {
+  userId: string;
+  profile: DebtProfile;
+  mode: 'delete_all' | 'archive';
+  accounts: Account[];
+  categories: Category[];
+  debtProfiles: DebtProfile[];
+  annualPlans: AnnualPlan[];
+  transactions: Transaction[];
+  baseCurrency: string;
+  exchangeRates: ExchangeRate[];
+  currentYearMonth?: { year: number; month: number };
+  now?: string;
+}
+
+export interface BuildDebtDeletionResult {
+  writes: MultiTableWrite[];
+  deletedTransactionCount: number;
+  clearedPlanCount: number;
+  deletedAccount: boolean;
+  deletedCategory: boolean;
+}
+
+/**
+ * Builds an atomic multi-table write batch to either completely delete a debt profile
+ * (profile, dedicated account, dedicated subcategory, linked transactions, and synced
+ * principal/interest/insurance annual plan entries) or archive it while preserving history
+ * and clearing future plan entries.
+ */
+export function buildDebtDeletionWrites(params: BuildDebtDeletionParams): BuildDebtDeletionResult {
+  const {
+    userId,
+    profile,
+    mode,
+    accounts,
+    categories,
+    debtProfiles,
+    annualPlans,
+    transactions,
+    baseCurrency,
+    exchangeRates,
+    now = new Date().toISOString(),
+  } = params;
+
+  const nowDate = new Date(now);
+  const currentYM = params.currentYearMonth ?? {
+    year: nowDate.getUTCFullYear(),
+    month: nowDate.getUTCMonth() + 1,
+  };
+  const currentMonthIndex = currentYM.year * 12 + currentYM.month;
+
+  const writes: MultiTableWrite[] = [];
+  const otherActiveProfiles = debtProfiles.filter(
+    (p) => p.deleted_at === null && p.id !== profile.id,
+  );
+  const isAccountShared = otherActiveProfiles.some((p) => p.account_id === profile.account_id);
+  const isPrincipalCatShared = otherActiveProfiles.some(
+    (p) => p.principal_category_id === profile.principal_category_id,
+  );
+
+  const linkedAccount = accounts.find((a) => a.deleted_at === null && a.id === profile.account_id);
+  const linkedPrincipalCat = categories.find(
+    (c) => c.deleted_at === null && c.id === profile.principal_category_id,
+  );
+  const linkedTxs = transactions.filter(
+    (tx) => tx.deleted_at === null && tx.debt_profile_id === profile.id,
+  );
+
+  let deletedAccount = false;
+  let deletedCategory = false;
+  let deletedTransactionCount = 0;
+
+  if (mode === 'delete_all') {
+    writes.push({
+      table: 'debtProfiles',
+      record: { ...profile, updated_at: now, deleted_at: now },
+    });
+
+    if (linkedAccount && !isAccountShared) {
+      writes.push({
+        table: 'accounts',
+        record: { ...linkedAccount, updated_at: now, deleted_at: now },
+      });
+      deletedAccount = true;
+    }
+
+    if (linkedPrincipalCat && !isPrincipalCatShared) {
+      writes.push({
+        table: 'categories',
+        record: { ...linkedPrincipalCat, updated_at: now, deleted_at: now },
+      });
+      deletedCategory = true;
+    }
+
+    for (const tx of linkedTxs) {
+      writes.push({
+        table: 'transactions',
+        record: { ...tx, updated_at: now, deleted_at: now },
+      });
+    }
+    deletedTransactionCount = linkedTxs.length;
+  } else {
+    // Archive mode: preserve transactions/history, settle profile, archive account & subcategory
+    const settledProfile: DebtProfile = {
+      ...profile,
+      status: 'settled',
+      settled_at: profile.settled_at ?? now,
+      updated_at: now,
+    };
+    writes.push({ table: 'debtProfiles', record: settledProfile });
+
+    if (linkedAccount && !isAccountShared) {
+      const archivedAcc: Account = { ...linkedAccount, is_archived: true, updated_at: now };
+      writes.push({ table: 'accounts', record: archivedAcc });
+    }
+
+    if (linkedPrincipalCat && !isPrincipalCatShared) {
+      const archivedCat: Category = { ...linkedPrincipalCat, is_archived: true, updated_at: now };
+      writes.push({ table: 'categories', record: archivedCat });
+    }
+  }
+
+  // Clean up annual plan entries for principal, interest, and insurance
+  let clearedPlanCount = 0;
+  const remainingTxs =
+    mode === 'delete_all'
+      ? transactions.filter((tx) => tx.debt_profile_id !== profile.id)
+      : transactions;
+
+  const dedicatedPrincipalId = !isPrincipalCatShared ? profile.principal_category_id : null;
+
+  if (dedicatedPrincipalId) {
+    for (const plan of annualPlans) {
+      if (plan.deleted_at !== null || plan.category_id !== dedicatedPrincipalId) continue;
+      if (mode === 'delete_all') {
+        const deletedPlan: AnnualPlan = { ...plan, updated_at: now, deleted_at: now };
+        writes.push({ table: 'annualPlans', record: deletedPlan });
+        clearedPlanCount++;
+      } else if (plan.year * 12 + plan.month >= currentMonthIndex && Number(plan.planned_amount) !== 0) {
+        const clearedPlan: AnnualPlan = {
+          ...plan,
+          planned_amount: '0.00',
+          is_override: false,
+          updated_at: now,
+        };
+        writes.push({ table: 'annualPlans', record: clearedPlan });
+        clearedPlanCount++;
+      }
+    }
+  }
+
+  // For shared categories (interest, insurance, and principal if shared), recalculate strictly
+  // from remaining active debt profiles and apply changes only to those affected categories.
+  const sharedCatIds = new Set<string>();
+  if (profile.interest_category_id) sharedCatIds.add(profile.interest_category_id);
+  if (profile.insurance_category_id) sharedCatIds.add(profile.insurance_category_id);
+  if (isPrincipalCatShared && profile.principal_category_id) {
+    sharedCatIds.add(profile.principal_category_id);
+  }
+
+  if (sharedCatIds.size > 0) {
+    const clearFrom = mode === 'delete_all' ? { year: 1900, month: 1 } : currentYM;
+    const syncRes = buildAnnualPlanSyncBatchForDebts({
+      userId,
+      debtProfiles: otherActiveProfiles,
+      accounts,
+      transactions: remainingTxs,
+      existingPlans: annualPlans,
+      baseCurrency,
+      exchangeRates,
+      overwriteOverrides: true,
+      clearSettledCategoryIds: Array.from(sharedCatIds),
+      clearFromYearMonth: clearFrom,
+    });
+
+    for (const rec of syncRes.records) {
+      if (!sharedCatIds.has(rec.category_id)) continue;
+      if (mode === 'archive' && rec.year * 12 + rec.month < currentMonthIndex) continue;
+      writes.push({
+        table: 'annualPlans',
+        record: { ...rec, updated_at: now },
+      });
+      clearedPlanCount++;
+    }
+  }
+
+  return {
+    writes,
+    deletedTransactionCount,
+    clearedPlanCount,
+    deletedAccount,
+    deletedCategory,
+  };
+}
+

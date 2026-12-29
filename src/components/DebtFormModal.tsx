@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Landmark, Sparkles, X } from 'lucide-react';
+import { Info, Landmark, X } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { db } from '../db/database';
 import { saveLocalRecordsMultiTable, type MultiTableWrite } from '../db/mutations';
@@ -8,7 +8,7 @@ import {
   generateDebtSchedule,
 } from '../domain/debts';
 import { FIAT_CURRENCIES } from '../domain/currencies';
-import { ensureFinancingCostCategories } from '../domain/defaultCategories';
+import { resolveOrBuildFinancingCostCategories } from '../domain/defaultCategories';
 import { formatAmount, normalizeDecimalString, validateDecimalInput } from '../domain/decimal';
 import {
   getTodayDateInputValue,
@@ -80,32 +80,6 @@ export function DebtFormModal({
     [categories],
   );
 
-  const expenseCategories = useMemo(
-    () =>
-      categories
-        .filter((c) => c.deleted_at === null && !c.is_archived && c.type === 'expense')
-        .sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name)),
-    [categories],
-  );
-
-  const defaultFinancingCats = useMemo(() => {
-    const norm = (s: string) => s.trim().toLowerCase();
-    const financingParent = expenseCategories.find(
-      (c) => c.parent_id === null && norm(c.name) === 'financing costs',
-    );
-    const interest = financingParent
-      ? expenseCategories.find(
-          (c) => c.parent_id === financingParent.id && norm(c.name) === 'loan interest',
-        )
-      : undefined;
-    const insurance = financingParent
-      ? expenseCategories.find(
-          (c) => c.parent_id === financingParent.id && norm(c.name) === 'debt insurance',
-        )
-      : undefined;
-    return { parent: financingParent, interest, insurance };
-  }, [expenseCategories]);
-
   const [name, setName] = useState('');
   const [interestMode, setInterestMode] = useState<InterestMode>('none');
   const [scheduleType, setScheduleType] = useState<DebtScheduleType>('bullet');
@@ -121,14 +95,11 @@ export function DebtFormModal({
   const [firstPaymentDate, setFirstPaymentDate] = useState(getTodayDateInputValue());
   const [disbursementAccountId, setDisbursementAccountId] = useState('');
   const [principalParentId, setPrincipalParentId] = useState('');
-  const [interestCategoryId, setInterestCategoryId] = useState('');
-  const [insuranceCategoryId, setInsuranceCategoryId] = useState('');
   const [linkGoalOnPayment, setLinkGoalOnPayment] = useState(false);
   const [autoSyncPlan, setAutoSyncPlan] = useState(true);
   const [note, setNote] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [creatingCats, setCreatingCats] = useState(false);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -164,8 +135,6 @@ export function DebtFormModal({
       setFirstPaymentDate(toDateInputValue(editingProfile.first_payment_date));
       setDisbursementAccountId(editingProfile.disbursement_account_id ?? assetAccounts[0]?.id ?? '');
       setPrincipalParentId(principalCat?.parent_id ?? debtParentCategories[0]?.id ?? '');
-      setInterestCategoryId(editingProfile.interest_category_id ?? defaultFinancingCats.interest?.id ?? '');
-      setInsuranceCategoryId(editingProfile.insurance_category_id ?? defaultFinancingCats.insurance?.id ?? '');
       setLinkGoalOnPayment(editingProfile.link_goal_on_payment);
       setAutoSyncPlan(editingProfile.auto_sync_plan);
       setNote(editingProfile.note);
@@ -188,8 +157,6 @@ export function DebtFormModal({
       setFirstPaymentDate(getTodayDateInputValue());
       setDisbursementAccountId(assetAccounts[0]?.id ?? '');
       setPrincipalParentId(defaultParent?.id ?? '');
-      setInterestCategoryId(defaultFinancingCats.interest?.id ?? '');
-      setInsuranceCategoryId(defaultFinancingCats.insurance?.id ?? '');
       setLinkGoalOnPayment(false);
       setAutoSyncPlan(true);
       setNote('');
@@ -201,8 +168,6 @@ export function DebtFormModal({
     categories,
     assetAccounts,
     debtParentCategories,
-    defaultFinancingCats.interest?.id,
-    defaultFinancingCats.insurance?.id,
     baseCurrency,
   ]);
 
@@ -235,18 +200,6 @@ export function DebtFormModal({
       } else {
         setLinkGoalOnPayment(true);
       }
-    }
-  }
-
-  async function handleCreateFinancingCats() {
-    if (!user) return;
-    setCreatingCats(true);
-    try {
-      const res = await ensureFinancingCostCategories(user.id, categories, db);
-      setInterestCategoryId(res.interest.id);
-      setInsuranceCategoryId(res.insurance.id);
-    } finally {
-      setCreatingCats(false);
     }
   }
 
@@ -323,6 +276,14 @@ export function DebtFormModal({
       let principalCategoryId: string;
       let profileRecord: DebtProfile;
 
+      // Always route interest and insurance to Financing Costs -> Loan Interest / Debt Insurance
+      const financingCats = resolveOrBuildFinancingCostCategories(user.id, categories, now);
+      for (const catRec of financingCats.created) {
+        writes.push({ table: 'categories', record: catRec });
+      }
+      const interestCategoryId = financingCats.interest.id;
+      const insuranceCategoryId = financingCats.insurance.id;
+
       if (editingProfile) {
         const existingAcc = accounts.find((a) => a.id === editingProfile.account_id);
         accountRecord = existingAcc
@@ -371,8 +332,8 @@ export function DebtFormModal({
           disbursement_date: normalizeTransactionDateToISO(disbursementDate),
           first_payment_date: normalizeTransactionDateToISO(firstPaymentDate),
           disbursement_account_id: disbursementAccountId || null,
-          interest_category_id: interestCategoryId || null,
-          insurance_category_id: insuranceCategoryId || null,
+          interest_category_id: interestCategoryId,
+          insurance_category_id: insuranceCategoryId,
           link_goal_on_payment: linkGoalOnPayment,
           auto_sync_plan: autoSyncPlan,
           note: note.trim(),
@@ -433,8 +394,8 @@ export function DebtFormModal({
           first_payment_date: normalizeTransactionDateToISO(firstPaymentDate),
           disbursement_account_id: disbursementAccountId || null,
           principal_category_id: principalCategoryId,
-          interest_category_id: interestCategoryId || null,
-          insurance_category_id: insuranceCategoryId || null,
+          interest_category_id: interestCategoryId,
+          insurance_category_id: insuranceCategoryId,
           link_goal_on_payment: linkGoalOnPayment,
           auto_sync_plan: autoSyncPlan,
           settled_at: null,
@@ -484,12 +445,6 @@ export function DebtFormModal({
       setSaving(false);
     }
   }
-
-  const labelForExpenseCat = (c: Category) => {
-    if (!c.parent_id) return c.name;
-    const parent = expenseCategories.find((p) => p.id === c.parent_id);
-    return parent ? `${parent.name} → ${c.name}` : c.name;
-  };
 
   return (
     <dialog
@@ -793,22 +748,9 @@ export function DebtFormModal({
 
           {/* Categories section */}
           <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs font-semibold text-slate-200">Budget Categories</p>
-              {(!defaultFinancingCats.interest || !defaultFinancingCats.insurance) && (
-                <button
-                  type="button"
-                  disabled={creatingCats}
-                  onClick={() => void handleCreateFinancingCats()}
-                  className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-200 transition hover:bg-amber-500/20 disabled:opacity-60"
-                >
-                  <Sparkles className="h-3 w-3" />
-                  Create Loan Interest &amp; Debt Insurance
-                </button>
-              )}
-            </div>
+            <p className="text-xs font-semibold text-slate-200">Budget Categories</p>
 
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label htmlFor="debt-parent-cat" className="mb-1 block text-[11px] text-slate-400">
                   Principal Parent (auto-creates subcategory)
@@ -828,44 +770,30 @@ export function DebtFormModal({
                 </select>
               </div>
 
-              <div>
-                <label htmlFor="debt-int-cat" className="mb-1 block text-[11px] text-slate-400">
-                  Interest Category (Expense)
-                </label>
-                <select
-                  id="debt-int-cat"
-                  value={interestCategoryId}
-                  onChange={(e) => setInterestCategoryId(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-emerald-500"
-                >
-                  <option value="">None</option>
-                  {expenseCategories.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {labelForExpenseCat(c)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label htmlFor="debt-ins-cat" className="mb-1 block text-[11px] text-slate-400">
-                  Insurance Category (Expense)
-                </label>
-                <select
-                  id="debt-ins-cat"
-                  value={insuranceCategoryId}
-                  onChange={(e) => setInsuranceCategoryId(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-emerald-500"
-                >
-                  <option value="">None</option>
-                  {expenseCategories.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {labelForExpenseCat(c)}
-                    </option>
-                  ))}
-                </select>
+              <div className="rounded-lg border border-slate-800 bg-slate-900/60 px-3 py-2 text-[11px] text-slate-300">
+                <p className="font-medium text-slate-200">Interest &amp; Insurance Routing</p>
+                <p className="mt-1 text-slate-400">
+                  Interest → <span className="text-amber-300">Financing Costs → Loan Interest</span>
+                </p>
+                <p className="text-slate-400">
+                  Insurance → <span className="text-amber-300">Financing Costs → Debt Insurance</span>
+                </p>
+                <p className="mt-1 text-[10px] text-slate-500">
+                  Assigned automatically (created if missing).
+                </p>
               </div>
             </div>
+
+            {interestMode === 'none' && scheduleType === 'bullet' && (
+              <div className="flex items-start gap-2 rounded-lg border border-sky-500/25 bg-sky-500/5 px-3 py-2 text-[11px] text-sky-200/90">
+                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-400" />
+                <span>
+                  0% single-payment loans default to a <strong>neutral transfer</strong> outside the operational
+                  monthly plan (since the disbursement is not counted as income). Any insurance fee is still
+                  budgeted under <strong>Financing Costs → Debt Insurance</strong>.
+                </span>
+              </div>
+            )}
 
             <div className="flex flex-wrap gap-4 pt-1 text-xs text-slate-300">
               <label className="inline-flex cursor-pointer items-center gap-2">

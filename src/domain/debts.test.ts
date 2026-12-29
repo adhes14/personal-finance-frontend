@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import type { Account, AnnualPlan, DebtProfile, ExchangeRate, Transaction } from '../types/domain';
+import type { Account, AnnualPlan, Category, DebtProfile, ExchangeRate, Transaction } from '../types/domain';
 import {
   buildAnnualPlanSyncBatchForDebts,
+  buildDebtDeletionWrites,
   buildDebtPaymentTransactions,
   buildDisbursementTransaction,
   computeDebtProgress,
   computePlannedDisbursementsByMonth,
   generateDebtSchedule,
 } from './debts';
+import { resolveOrBuildFinancingCostCategories } from './defaultCategories';
 import { computeAccountBalances } from './transactions';
 
 function makeAccount(
@@ -375,5 +377,201 @@ describe('debts domain engine', () => {
     // Shared insurance March: 20 BOB (Loan A) + 10 USD * 7 (Loan B) = 90 BOB
     const insMar = res.records.find((r) => r.category_id === 'cat-ins' && r.month === 3);
     expect(insMar?.planned_amount).toBe('90.00');
+  });
+
+  it('resolves or builds Financing Costs -> Loan Interest and Debt Insurance atomically', () => {
+    const res1 = resolveOrBuildFinancingCostCategories('u1', [], '2026-01-01T00:00:00Z');
+    expect(res1.created).toHaveLength(3);
+    expect(res1.parent.name).toBe('Financing Costs');
+    expect(res1.interest.name).toBe('Loan Interest');
+    expect(res1.insurance.name).toBe('Debt Insurance');
+    expect(res1.interest.parent_id).toBe(res1.parent.id);
+    expect(res1.insurance.parent_id).toBe(res1.parent.id);
+
+    const res2 = resolveOrBuildFinancingCostCategories('u1', res1.created, '2026-01-02T00:00:00Z');
+    expect(res2.created).toHaveLength(0);
+    expect(res2.interest.id).toBe(res1.interest.id);
+    expect(res2.insurance.id).toBe(res1.insurance.id);
+  });
+
+  it('keeps 0% bullet principal out of plan when unlinked while still syncing insurance', () => {
+    const dAcc = makeAccount('acc-d1', 'Zero Bullet', 'debt', 'BOB', '0.00');
+    const profile = makeDebtProfile({
+      id: 'debt-b',
+      account_id: 'acc-d1',
+      principal_amount: '6000.00',
+      annual_interest_rate: '0',
+      term_months: 3,
+      schedule_type: 'bullet',
+      insurance_mode: 'fixed_monthly',
+      insurance_value: '25',
+      first_payment_date: '2026-06-01T12:00:00.000Z',
+      principal_category_id: 'cat-d1',
+      insurance_category_id: 'cat-ins',
+      link_goal_on_payment: false,
+    });
+
+    const res = buildAnnualPlanSyncBatchForDebts({
+      userId: 'u1',
+      debtProfiles: [profile],
+      accounts: [dAcc],
+      transactions: [],
+      existingPlans: [],
+      baseCurrency: 'BOB',
+      exchangeRates: [],
+    });
+
+    expect(res.records.find((r) => r.category_id === 'cat-d1')).toBeUndefined();
+    const insJun = res.records.find((r) => r.category_id === 'cat-ins' && r.month === 6);
+    expect(insJun?.planned_amount).toBe('75.00'); // 25 * 3 months
+  });
+
+  it('buildDebtDeletionWrites deletes profile, account, subcategory, linked txs, and recalculates shared plans', () => {
+    const d1Acc = makeAccount('acc-d1', 'Loan A', 'debt', 'BOB', '1000.00');
+    const d2Acc = makeAccount('acc-d2', 'Loan B', 'debt', 'BOB', '2000.00');
+    const makeCat = (id: string, name: string, type: Category['type']): Category => ({
+      id,
+      user_id: 'u1',
+      parent_id: null,
+      name,
+      type,
+      sort_order: 10,
+      is_archived: false,
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+      deleted_at: null,
+    });
+    const catD1 = makeCat('cat-d1', 'Loan A', 'debt');
+    const catD2 = makeCat('cat-d2', 'Loan B', 'debt');
+    const catInt = makeCat('cat-int', 'Loan Interest', 'expense');
+    const catIns = makeCat('cat-ins', 'Debt Insurance', 'expense');
+
+    const p1 = makeDebtProfile({
+      id: 'd1',
+      account_id: 'acc-d1',
+      status: 'active',
+      principal_amount: '1000.00',
+      annual_interest_rate: '0',
+      term_months: 1,
+      schedule_type: 'equal_installments',
+      insurance_mode: 'fixed_monthly',
+      insurance_value: '20',
+      first_payment_date: '2026-04-01T12:00:00.000Z',
+      principal_category_id: 'cat-d1',
+      interest_category_id: 'cat-int',
+      insurance_category_id: 'cat-ins',
+      link_goal_on_payment: true,
+    });
+    const p2 = makeDebtProfile({
+      id: 'd2',
+      account_id: 'acc-d2',
+      status: 'active',
+      principal_amount: '2000.00',
+      annual_interest_rate: '0',
+      term_months: 1,
+      schedule_type: 'equal_installments',
+      insurance_mode: 'fixed_monthly',
+      insurance_value: '50',
+      first_payment_date: '2026-04-01T12:00:00.000Z',
+      principal_category_id: 'cat-d2',
+      interest_category_id: 'cat-int',
+      insurance_category_id: 'cat-ins',
+      link_goal_on_payment: true,
+    });
+
+    const tx1: Transaction = {
+      id: 'tx-1',
+      user_id: 'u1',
+      type: 'transfer',
+      account_id: 'bank',
+      to_account_id: 'acc-d1',
+      category_id: 'cat-d1',
+      amount: '100.00',
+      to_amount: '100.00',
+      frozen_exchange_rate: '1',
+      implicit_rate: null,
+      transaction_date: '2026-03-01T12:00:00Z',
+      note: 'Payment',
+      recurring_template_id: null,
+      debt_profile_id: 'd1',
+      debt_payment_group_id: 'g1',
+      debt_component: 'principal',
+      created_at: '2026-03-01T00:00:00Z',
+      updated_at: '2026-03-01T00:00:00Z',
+      deleted_at: null,
+    };
+
+    const existingPlans: AnnualPlan[] = [
+      {
+        id: 'pl-d1',
+        user_id: 'u1',
+        category_id: 'cat-d1',
+        year: 2026,
+        month: 4,
+        planned_amount: '900.00',
+        is_override: false,
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
+        deleted_at: null,
+      },
+      {
+        id: 'pl-ins',
+        user_id: 'u1',
+        category_id: 'cat-ins',
+        year: 2026,
+        month: 4,
+        planned_amount: '70.00',
+        is_override: false,
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
+        deleted_at: null,
+      },
+    ];
+
+    const res = buildDebtDeletionWrites({
+      userId: 'u1',
+      profile: p1,
+      mode: 'delete_all',
+      accounts: [d1Acc, d2Acc],
+      categories: [catD1, catD2, catInt, catIns],
+      debtProfiles: [p1, p2],
+      annualPlans: existingPlans,
+      transactions: [tx1],
+      baseCurrency: 'BOB',
+      exchangeRates: [],
+      now: '2026-03-15T00:00:00Z',
+    });
+
+    expect(res.deletedAccount).toBe(true);
+    expect(res.deletedCategory).toBe(true);
+    expect(res.deletedTransactionCount).toBe(1);
+    expect(res.writes.find((w) => w.table === 'accounts' && w.record.id === 'acc-d1')?.record.deleted_at).not.toBeNull();
+    expect(res.writes.find((w) => w.table === 'categories' && w.record.id === 'cat-d1')?.record.deleted_at).not.toBeNull();
+    expect(res.writes.find((w) => w.table === 'transactions' && w.record.id === 'tx-1')?.record.deleted_at).not.toBeNull();
+    expect(res.writes.find((w) => w.table === 'annualPlans' && w.record.id === 'pl-d1')?.record.deleted_at).not.toBeNull();
+
+    // Shared insurance keeps Loan B's 50 BOB
+    const updatedIns = res.writes.find((w) => w.table === 'annualPlans' && w.record.id === 'pl-ins')?.record as AnnualPlan;
+    expect(updatedIns.planned_amount).toBe('50.00');
+
+    // Archive mode preserves transactions and settles profile
+    const arch = buildDebtDeletionWrites({
+      userId: 'u1',
+      profile: p1,
+      mode: 'archive',
+      accounts: [d1Acc, d2Acc],
+      categories: [catD1, catD2, catInt, catIns],
+      debtProfiles: [p1, p2],
+      annualPlans: existingPlans,
+      transactions: [tx1],
+      baseCurrency: 'BOB',
+      exchangeRates: [],
+      currentYearMonth: { year: 2026, month: 3 },
+      now: '2026-03-15T00:00:00Z',
+    });
+    expect(arch.deletedTransactionCount).toBe(0);
+    expect((arch.writes.find((w) => w.table === 'debtProfiles')?.record as DebtProfile).status).toBe('settled');
+    expect((arch.writes.find((w) => w.table === 'accounts')?.record as Account).is_archived).toBe(true);
+    expect((arch.writes.find((w) => w.table === 'annualPlans' && w.record.id === 'pl-d1')?.record as AnnualPlan).planned_amount).toBe('0.00');
   });
 });

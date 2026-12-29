@@ -25,12 +25,12 @@ import { db } from '../db/database';
 import {
   saveLocalRecordsBatch,
   saveLocalRecordsMultiTable,
-  softDeleteLocalRecord,
   softDeleteTransactionsByIdsAtomically,
 } from '../db/mutations';
 import { ensureFinancingCostCategories } from '../domain/defaultCategories';
 import {
   buildAnnualPlanSyncBatchForDebts,
+  buildDebtDeletionWrites,
   buildDisbursementTransaction,
   computeDebtProgress,
   getDebtScheduleLabel,
@@ -74,6 +74,7 @@ export function DebtsPage() {
   const [editingProfile, setEditingProfile] = useState<DebtProfile | null>(null);
   const [paymentModal, setPaymentModal] = useState<{ mode: 'payment' | 'settle'; progress: DebtProgress } | null>(null);
   const [disburseTarget, setDisburseTarget] = useState<DebtProgress | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<DebtProgress | null>(null);
   const [disburseDestId, setDisburseDestId] = useState('');
   const [disburseDate, setDisburseDate] = useState(getTodayDateInputValue());
   const [disburseAmount, setDisburseAmount] = useState('');
@@ -85,6 +86,7 @@ export function DebtsPage() {
   const [busy, setBusy] = useState(false);
 
   const disburseDialogRef = useRef<HTMLDialogElement | null>(null);
+  const deleteDialogRef = useRef<HTMLDialogElement | null>(null);
 
   useEffect(() => {
     const dialog = disburseDialogRef.current;
@@ -95,6 +97,16 @@ export function DebtsPage() {
       dialog.close();
     }
   }, [disburseTarget]);
+
+  useEffect(() => {
+    const dialog = deleteDialogRef.current;
+    if (!dialog) return;
+    if (deleteTarget) {
+      if (!dialog.open) dialog.showModal();
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [deleteTarget]);
 
   const liveBalances = useMemo(() => computeAccountBalances(accounts, transactions), [accounts, transactions]);
 
@@ -313,12 +325,56 @@ export function DebtsPage() {
     setNotice({ kind: 'info', text: 'Reverted grouped debt entry and updated balances.' });
   }
 
-  async function handleDeleteProfile(profile: DebtProfile) {
-    if (!window.confirm(`Delete loan plan "${profile.name}"? Linked transactions and the debt account stay intact.`)) {
-      return;
+  const deleteTargetTxCount = useMemo(() => {
+    if (!deleteTarget) return 0;
+    return transactions.filter(
+      (tx) => tx.deleted_at === null && tx.debt_profile_id === deleteTarget.profile.id,
+    ).length;
+  }, [deleteTarget, transactions]);
+
+  async function handleConfirmDebtDelete(mode: 'delete_all' | 'archive') {
+    if (!user || !deleteTarget) return;
+    setBusy(true);
+    try {
+      const result = buildDebtDeletionWrites({
+        userId: user.id,
+        profile: deleteTarget.profile,
+        mode,
+        accounts,
+        categories,
+        debtProfiles,
+        annualPlans,
+        transactions,
+        baseCurrency,
+        exchangeRates,
+        currentYearMonth: currentYM,
+      });
+      await saveLocalRecordsMultiTable(result.writes, db);
+
+      if (mode === 'archive') {
+        setNotice({
+          kind: 'info',
+          text: `Archived "${deleteTarget.profile.name}", preserved payment history, and cleared ${result.clearedPlanCount} future plan entries.`,
+        });
+      } else {
+        const extras: string[] = [];
+        if (result.deletedAccount) extras.push('debt account');
+        if (result.deletedCategory) extras.push('subcategory');
+        if (result.deletedTransactionCount > 0) {
+          extras.push(`${result.deletedTransactionCount} transaction(s)`);
+        }
+        if (result.clearedPlanCount > 0) {
+          extras.push(`${result.clearedPlanCount} plan entries`);
+        }
+        setNotice({
+          kind: 'info',
+          text: `Deleted "${deleteTarget.profile.name}"${extras.length > 0 ? ` along with ${extras.join(', ')}` : ''}.`,
+        });
+      }
+      setDeleteTarget(null);
+    } finally {
+      setBusy(false);
     }
-    await softDeleteLocalRecord('debtProfiles', profile.id, db);
-    setNotice({ kind: 'info', text: `Deleted loan plan "${profile.name}".` });
   }
 
   const disburseDest = assetAccounts.find((a) => a.id === disburseDestId) ?? null;
@@ -597,7 +653,7 @@ export function DebtsPage() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => void handleDeleteProfile(profile)}
+                        onClick={() => setDeleteTarget(p)}
                         aria-label={`Delete ${profile.name}`}
                         className="rounded-lg border border-slate-700 bg-slate-950 p-1.5 text-slate-400 hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300"
                       >
@@ -762,6 +818,7 @@ export function DebtsPage() {
         mode={paymentModal?.mode ?? 'payment'}
         progress={paymentModal?.progress ?? null}
         accounts={accounts}
+        categories={categories}
         debtProfiles={debtProfiles}
         annualPlans={annualPlans}
         transactions={transactions}
@@ -908,6 +965,95 @@ export function DebtsPage() {
               </button>
             </div>
           </form>
+        )}
+      </dialog>
+
+      {/* Delete / Archive Debt Modal */}
+      <dialog
+        ref={deleteDialogRef}
+        aria-labelledby="delete-debt-modal-title"
+        onClose={() => {
+          if (deleteDialogRef.current) deleteDialogRef.current.returnValue = '';
+          setDeleteTarget(null);
+        }}
+        className="m-auto w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-0 text-slate-100 shadow-2xl backdrop:bg-slate-950/75"
+      >
+        {deleteTarget && (
+          <div className="space-y-4 p-5">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-3">
+              <div>
+                <h1 id="delete-debt-modal-title" className="text-sm font-semibold text-slate-100">
+                  Delete &ldquo;{deleteTarget.profile.name}&rdquo;?
+                </h1>
+                <p className="mt-0.5 text-[11px] text-slate-400">
+                  {deleteTargetTxCount > 0
+                    ? `This loan has ${deleteTargetTxCount} linked transaction(s). Choose whether to archive it or delete everything.`
+                    : 'This will remove the loan plan, its debt account, its subcategory, and its synced plan entries.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                aria-label="Close modal"
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <ul className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5 text-xs text-slate-300">
+              <li>• Loan profile: <span className="text-slate-100">{deleteTarget.profile.name}</span></li>
+              {deleteTarget.account && (
+                <li>• Linked debt account: <span className="text-slate-100">{deleteTarget.account.name}</span></li>
+              )}
+              <li>• Dedicated debt subcategory &amp; principal plan entries</li>
+              <li>• Recalculates shared Loan Interest &amp; Debt Insurance plan lines</li>
+              {deleteTargetTxCount > 0 && (
+                <li className="text-amber-300">
+                  • {deleteTargetTxCount} recorded disbursement/payment transaction(s)
+                </li>
+              )}
+            </ul>
+
+            <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
+              >
+                Cancel
+              </button>
+              {deleteTargetTxCount > 0 ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleConfirmDebtDelete('archive')}
+                    className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-60"
+                  >
+                    Archive Loan (Keep History)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleConfirmDebtDelete('delete_all')}
+                    className="rounded-lg bg-rose-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-rose-400 disabled:opacity-60"
+                  >
+                    {busy ? 'Deleting…' : `Delete All (${deleteTargetTxCount} txs)`}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleConfirmDebtDelete('delete_all')}
+                  className="rounded-lg bg-rose-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-rose-400 disabled:opacity-60"
+                >
+                  {busy ? 'Deleting…' : 'Delete Loan & Plan'}
+                </button>
+              )}
+            </div>
+          </div>
         )}
       </dialog>
     </AppLayout>
