@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { AppLayout } from '../components/AppLayout';
+import { useConfirm } from '../components/ConfirmDialogContext';
 import { db } from '../db/database';
 import { saveLocalRecord } from '../db/mutations';
 import { deleteOrArchiveAccount } from '../domain/categoryRules';
@@ -29,6 +30,7 @@ import {
   clampPrecision,
   convertToBaseCurrency,
   formatAmount,
+  formatDecimalForInput,
   normalizeDecimalString,
   validateDecimalInput,
 } from '../domain/decimal';
@@ -65,6 +67,7 @@ function makeDefaultForm(baseCurrency: string): AccountFormState {
 export function AccountsPage() {
   const { user } = useAuth();
   const { t, locale } = useI18n();
+  const confirm = useConfirm();
   const baseCurrency = user?.base_currency ?? 'USD';
 
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
@@ -169,7 +172,7 @@ export function AccountsPage() {
       unitPreset: isPreset ? unitUpper : CUSTOM_UNIT_OPTION,
       customUnit: isPreset ? '' : unitUpper,
       precision: clampPrecision(account.precision),
-      initialBalance: normalizeDecimalString(account.initial_balance, account.precision),
+      initialBalance: formatDecimalForInput(account.initial_balance, account.precision),
     });
     setFormError(null);
     setModalOpen(true);
@@ -268,6 +271,16 @@ export function AccountsPage() {
   }
 
   async function handleToggleArchive(account: Account) {
+    if (!account.is_archived) {
+      const ok = await confirm({
+        title: t('confirm.archiveAccountTitle'),
+        message: t('confirm.archiveAccountMessage', { name: account.name }),
+        confirmLabel: t('common.archive'),
+        cancelLabel: t('common.cancel'),
+        variant: 'warning',
+      });
+      if (!ok) return;
+    }
     await saveLocalRecord('accounts', { ...account, is_archived: !account.is_archived });
     setNotice({
       kind: 'info',
@@ -278,6 +291,14 @@ export function AccountsPage() {
   }
 
   async function handleDelete(account: Account) {
+    const ok = await confirm({
+      title: t('confirm.deleteAccountTitle'),
+      message: t('confirm.deleteAccountMessage', { name: account.name }),
+      confirmLabel: t('common.delete'),
+      cancelLabel: t('common.cancel'),
+      variant: 'danger',
+    });
+    if (!ok) return;
     const result = await deleteOrArchiveAccount(account.id);
     if (result === 'archived') {
       setNotice({

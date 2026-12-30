@@ -1,5 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './auth/AuthContext';
+import { ConfirmProvider } from './components/ConfirmDialogContext';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { QuickAddProvider } from './components/QuickAddContext';
 import { I18nProvider } from './i18n/I18nContext';
@@ -24,8 +25,9 @@ export function App() {
       <BrowserRouter basename={import.meta.env.BASE_URL}>
         <SyncProvider>
           <AuthProvider>
-            <QuickAddProvider>
-              <Routes>
+            <ConfirmProvider>
+              <QuickAddProvider>
+                <Routes>
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
               <Route path="/forgot-password" element={<ForgotPasswordPage />} />
@@ -104,7 +106,8 @@ export function App() {
               />
               <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
-            </QuickAddProvider>
+              </QuickAddProvider>
+            </ConfirmProvider>
           </AuthProvider>
         </SyncProvider>
       </BrowserRouter>

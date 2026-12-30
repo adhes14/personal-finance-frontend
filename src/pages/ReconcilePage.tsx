@@ -14,6 +14,7 @@ import {
 import { getErrorMessage } from '../api/errors';
 import { useAuth } from '../auth/AuthContext';
 import { AppLayout } from '../components/AppLayout';
+import { useConfirm } from '../components/ConfirmDialogContext';
 import { useQuickAdd } from '../components/QuickAddContext';
 import { db } from '../db/database';
 import {
@@ -69,6 +70,7 @@ export function HealthBadge({ status, label }: { status: ReconciliationHealthSta
 export function ReconcilePage() {
   const { user } = useAuth();
   const { t, locale } = useI18n();
+  const confirm = useConfirm();
   const baseCurrency = user?.base_currency ?? 'USD';
   const { openCreate } = useQuickAdd();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -315,7 +317,14 @@ export function ReconcilePage() {
     const label = cp.adjustment_transaction_id
       ? t('reconcile.confirmDeleteLinked')
       : t('reconcile.confirmDelete');
-    if (!window.confirm(label)) return;
+    const ok = await confirm({
+      title: t('confirm.deleteCheckpointTitle'),
+      message: label,
+      confirmLabel: t('common.delete'),
+      cancelLabel: t('common.cancel'),
+      variant: 'danger',
+    });
+    if (!ok) return;
     await softDeleteReconciliationAtomically(cp.id, cp.adjustment_transaction_id);
     setFeedback(t('reconcile.noticeDeleted'));
   }
