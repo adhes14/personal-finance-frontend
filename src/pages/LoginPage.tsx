@@ -17,7 +17,7 @@ export function LoginPage() {
   const [submitting, setSubmitting] = useState(false);
 
   if (user) {
-    return <Navigate to="/" replace />;
+    return <Navigate to={user.must_change_password ? '/change-password' : '/'} replace />;
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -25,8 +25,8 @@ export function LoginPage() {
     setError(null);
     setSubmitting(true);
     try {
-      await login(email.trim(), password);
-      navigate('/', { replace: true });
+      const signedIn = await login(email.trim(), password);
+      navigate(signedIn.must_change_password ? '/change-password' : '/', { replace: true });
     } catch (err) {
       setError(getErrorMessage(err, t('auth.signInFailed')));
     } finally {
@@ -105,8 +105,8 @@ export function LoginPage() {
 
         <p className="mt-6 text-center text-xs text-slate-400">
           {t('auth.noAccount')}{' '}
-          <Link to="/register" className="font-medium text-emerald-400 hover:text-emerald-300">
-            {t('auth.createOne')}
+          <Link to="/request-access" className="font-medium text-emerald-400 hover:text-emerald-300">
+            {t('access.requestLink')}
           </Link>
         </p>
       </div>

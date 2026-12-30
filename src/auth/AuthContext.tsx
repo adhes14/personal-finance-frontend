@@ -10,8 +10,9 @@ interface AuthContextValue {
   loading: boolean;
   sessionExpired: boolean;
   sessionExpiredMessage: string | null;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string) => Promise<UserProfile>;
   register: (email: string, password: string, baseCurrency: string) => Promise<void>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<UserProfile>;
   updateBaseCurrency: (baseCurrency: string) => Promise<void>;
   logout: () => Promise<void>;
 }
@@ -58,7 +59,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!navigator.onLine) {
         if (!cancelled) {
           setUser(cached);
-          setSyncActive(Boolean(cached));
+          setSyncActive(Boolean(cached && !cached.must_change_password));
           await refreshMeta();
           setLoading(false);
         }
@@ -69,20 +70,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (cancelled) return;
 
       if (result.status === 'ok') {
-        writeCachedUser(result.data.user);
-        setUser(result.data.user);
+        const nextUser = result.data.user;
+        writeCachedUser(nextUser);
+        setUser(nextUser);
         setSessionExpired(false);
         setSessionExpiredMessage(null);
-        setSyncActive(true);
+        if (nextUser.must_change_password) {
+          setSyncActive(false);
+        } else {
+          setSyncActive(true);
+          void syncNow();
+        }
         setLoading(false);
-        void syncNow();
         return;
       }
 
       if (result.status === 'network' && cached) {
         // Backend temporarily unreachable while a cached session exists: allow offline continuation.
         setUser(cached);
-        setSyncActive(true);
+        setSyncActive(!cached.must_change_password);
         await refreshMeta();
         setLoading(false);
         return;
@@ -113,16 +119,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [refreshMeta, setSyncActive, syncNow]);
 
   const login = useCallback(
-    async (email: string, password: string) => {
+    async (email: string, password: string): Promise<UserProfile> => {
       const res = await apiClient.login(email, password);
       writeCachedUser(res.user);
       setUser(res.user);
       setSessionExpired(false);
       setSessionExpiredMessage(null);
-      setSyncActive(true);
-      void syncNow();
+      if (res.user.must_change_password) {
+        cancelPendingTimer();
+        setSyncActive(false);
+      } else {
+        setSyncActive(true);
+        void syncNow();
+      }
+      return res.user;
     },
-    [setSyncActive, syncNow],
+    [cancelPendingTimer, setSyncActive, syncNow],
   );
 
   const register = useCallback(
@@ -132,8 +144,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(res.user);
       setSessionExpired(false);
       setSessionExpiredMessage(null);
+      setSyncActive(!res.user.must_change_password);
+      if (!res.user.must_change_password) {
+        void syncNow();
+      }
+    },
+    [setSyncActive, syncNow],
+  );
+
+  const changePassword = useCallback(
+    async (currentPassword: string, newPassword: string): Promise<UserProfile> => {
+      const res = await apiClient.changePassword(currentPassword, newPassword);
+      writeCachedUser(res.user);
+      setUser(res.user);
+      setSessionExpired(false);
+      setSessionExpiredMessage(null);
       setSyncActive(true);
       void syncNow();
+      return res.user;
     },
     [setSyncActive, syncNow],
   );
@@ -172,10 +200,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       sessionExpiredMessage,
       login,
       register,
+      changePassword,
       updateBaseCurrency,
       logout,
     }),
-    [user, loading, sessionExpired, sessionExpiredMessage, login, register, updateBaseCurrency, logout],
+    [
+      user,
+      loading,
+      sessionExpired,
+      sessionExpiredMessage,
+      login,
+      register,
+      changePassword,
+      updateBaseCurrency,
+      logout,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
