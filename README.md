@@ -8,7 +8,7 @@ Offline-first Progressive Web App built with **React + TypeScript + Vite (`vite-
 - Persistent sync status badge (*Synced*, *X pending changes*, *Syncing...*, *Offline*, *Sync error*).
 - Auth screens (Register, Login, Forgot Password, Reset Password) with offline session continuation and immediate **auto-wipe of IndexedDB on logout**.
 - Installable PWA manifest & Workbox Service Worker caching.
-- GitHub Actions workflow ready for **GitHub Pages** deployment.
+- Ready for **Netlify** deployment via `netlify.toml`.
 
 ## Local Development
 
@@ -25,13 +25,16 @@ npm test -- --run
 npm run build
 ```
 
-## Deploying to GitHub Pages
+## Deploying to Netlify
 
-This repository includes `.github/workflows/deploy.yml`:
+This repository includes `netlify.toml` configured for Vite + React Router + PWA:
 
-1. Go to **Repository Settings → Pages** and set **Source** to **GitHub Actions**.
-2. Go to **Repository Settings → Secrets and variables → Actions → Variables** and create:
+1. In Netlify, go to **Add new site → Import an existing project** and connect `adhes14/personal-finance-frontend` (branch `main`).
+   - Netlify will automatically detect `netlify.toml` (`npm run build`, publish directory `dist`, Node `22`, `VITE_BASE_PATH=/`).
+2. In **Site configuration → Environment variables**, add:
    - `VITE_API_BASE_URL` = your Railway backend URL (e.g. `https://<your-service>.up.railway.app`)
-3. Push to `main` (or run the workflow manually via **Actions → Deploy to GitHub Pages → Run workflow**).
+3. Deploy the site.
 
-The workflow builds the PWA with `VITE_BASE_PATH=/personal-finance-frontend/` and copies `dist/index.html` to `dist/404.html` for SPA route fallback.
+`netlify.toml` also configures:
+- SPA fallback redirect (`/* → /index.html` with status `200`).
+- No-cache revalidation headers for `index.html`, `sw.js`, `registerSW.js`, and `manifest.webmanifest`, plus immutable caching for `/assets/*`.
