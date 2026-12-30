@@ -1,4 +1,11 @@
 import { REFRESH_TOKEN_KEY } from '../db/wipe';
+import type {
+  AccessRequestItem,
+  AdminDashboardData,
+  CreateAdminUserInput,
+  TemporaryPasswordResult,
+  UpdateAdminUserInput,
+} from '../types/admin';
 import type { AuthResponse, UserProfile } from '../types/domain';
 import type { SyncRequest, SyncResponse } from '../types/sync';
 import { ApiError } from './errors';
@@ -280,6 +287,145 @@ export const apiClient = {
     }
     const data = (await res.json()) as { message: string };
     return data.message;
+  },
+
+  async requestAccess(
+    email: string,
+    fullName: string,
+    baseCurrency: string,
+    note: string,
+  ): Promise<{ message: string; request: AccessRequestItem }> {
+    const res = await fetch(`${API_BASE_URL}/api/v1/auth/access-requests`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email,
+        full_name: fullName,
+        base_currency: baseCurrency,
+        note,
+      }),
+    });
+    if (!res.ok) {
+      throw new ApiError(await parseErrorMessage(res), res.status);
+    }
+    return (await res.json()) as { message: string; request: AccessRequestItem };
+  },
+
+  async changePassword(currentPassword: string, newPassword: string): Promise<AuthResponse> {
+    const res = await authenticatedFetch('/api/v1/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({
+        current_password: currentPassword,
+        new_password: newPassword,
+      }),
+    });
+    if (!res.ok) {
+      throw new ApiError(await parseErrorMessage(res), res.status);
+    }
+    const data = (await res.json()) as AuthResponse;
+    applySession(data);
+    return data;
+  },
+
+  async getAdminDashboard(): Promise<AdminDashboardData> {
+    const res = await authenticatedFetch('/api/v1/admin/dashboard', { method: 'GET' });
+    if (!res.ok) {
+      throw new ApiError(await parseErrorMessage(res), res.status);
+    }
+    return (await res.json()) as AdminDashboardData;
+  },
+
+  async listAccessRequests(status = 'all'): Promise<AccessRequestItem[]> {
+    const params = new URLSearchParams();
+    if (status && status !== 'all') params.set('status', status);
+    const qs = params.toString();
+    const res = await authenticatedFetch(`/api/v1/admin/access-requests${qs ? `?${qs}` : ''}`, {
+      method: 'GET',
+    });
+    if (!res.ok) {
+      throw new ApiError(await parseErrorMessage(res), res.status);
+    }
+    const data = (await res.json()) as { requests: AccessRequestItem[] };
+    return data.requests ?? [];
+  },
+
+  async approveAccessRequest(
+    id: string,
+    payload: { temporary_password?: string; role?: 'user' | 'admin' },
+  ): Promise<TemporaryPasswordResult> {
+    const res = await authenticatedFetch(`/api/v1/admin/access-requests/${encodeURIComponent(id)}/approve`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw new ApiError(await parseErrorMessage(res), res.status);
+    }
+    return (await res.json()) as TemporaryPasswordResult;
+  },
+
+  async rejectAccessRequest(id: string, reason: string): Promise<AccessRequestItem> {
+    const res = await authenticatedFetch(`/api/v1/admin/access-requests/${encodeURIComponent(id)}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+    if (!res.ok) {
+      throw new ApiError(await parseErrorMessage(res), res.status);
+    }
+    const data = (await res.json()) as { request: AccessRequestItem };
+    return data.request;
+  },
+
+  async listAdminUsers(filters: { q?: string; status?: string; role?: string } = {}): Promise<UserProfile[]> {
+    const params = new URLSearchParams();
+    if (filters.q?.trim()) params.set('q', filters.q.trim());
+    if (filters.status && filters.status !== 'all') params.set('status', filters.status);
+    if (filters.role && filters.role !== 'all') params.set('role', filters.role);
+    const qs = params.toString();
+    const res = await authenticatedFetch(`/api/v1/admin/users${qs ? `?${qs}` : ''}`, {
+      method: 'GET',
+    });
+    if (!res.ok) {
+      throw new ApiError(await parseErrorMessage(res), res.status);
+    }
+    const data = (await res.json()) as { users: UserProfile[] };
+    return data.users ?? [];
+  },
+
+  async createAdminUser(input: CreateAdminUserInput): Promise<TemporaryPasswordResult> {
+    const res = await authenticatedFetch('/api/v1/admin/users', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) {
+      throw new ApiError(await parseErrorMessage(res), res.status);
+    }
+    return (await res.json()) as TemporaryPasswordResult;
+  },
+
+  async updateAdminUser(id: string, input: UpdateAdminUserInput): Promise<UserProfile> {
+    const res = await authenticatedFetch(`/api/v1/admin/users/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) {
+      throw new ApiError(await parseErrorMessage(res), res.status);
+    }
+    const data = (await res.json()) as { user: UserProfile };
+    return data.user;
+  },
+
+  async resetAdminUserPassword(
+    id: string,
+    temporaryPassword?: string,
+  ): Promise<TemporaryPasswordResult> {
+    const res = await authenticatedFetch(`/api/v1/admin/users/${encodeURIComponent(id)}/reset-password`, {
+      method: 'POST',
+      body: JSON.stringify(temporaryPassword ? { temporary_password: temporaryPassword } : {}),
+    });
+    if (!res.ok) {
+      throw new ApiError(await parseErrorMessage(res), res.status);
+    }
+    return (await res.json()) as TemporaryPasswordResult;
   },
 
   async sync(payload: SyncRequest): Promise<SyncResponse> {

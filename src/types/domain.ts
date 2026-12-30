@@ -13,10 +13,18 @@ export type DebtInsuranceMode = 'none' | 'fixed_monthly' | 'percent_of_balance';
 export type DebtPrepaymentMode = 'reduce_installment' | 'reduce_term';
 export type DebtTransactionComponent = 'disbursement' | 'principal' | 'interest' | 'insurance';
 
+export type UserRole = 'user' | 'admin';
+
 export interface UserProfile {
   id: string;
   email: string;
+  full_name: string;
   base_currency: string;
+  role: UserRole;
+  is_active: boolean;
+  must_change_password: boolean;
+  last_login_at: string | null;
+  last_seen_at: string | null;
   created_at: string;
   updated_at: string;
 }

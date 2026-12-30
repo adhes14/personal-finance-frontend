@@ -1,19 +1,22 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { AdminRoute } from './components/AdminRoute';
 import { AuthProvider } from './auth/AuthContext';
 import { ConfirmProvider } from './components/ConfirmDialogContext';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { QuickAddProvider } from './components/QuickAddContext';
 import { I18nProvider } from './i18n/I18nContext';
 import { AccountsPage } from './pages/AccountsPage';
+import { AdminPage } from './pages/AdminPage';
 import { CategoriesPage } from './pages/CategoriesPage';
 import { CurrenciesPage } from './pages/CurrenciesPage';
 import { DebtsPage } from './pages/DebtsPage';
+import { ForcePasswordChangePage } from './pages/ForcePasswordChangePage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { LoginPage } from './pages/LoginPage';
 import { PlanningPage } from './pages/PlanningPage';
 import { ReconcilePage } from './pages/ReconcilePage';
 import { RecurringPage } from './pages/RecurringPage';
-import { RegisterPage } from './pages/RegisterPage';
+import { RequestAccessPage } from './pages/RequestAccessPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { TransactionsPage } from './pages/TransactionsPage';
 import { WorkspaceHomePage } from './pages/WorkspaceHomePage';
@@ -29,7 +32,9 @@ export function App() {
               <QuickAddProvider>
                 <Routes>
               <Route path="/login" element={<LoginPage />} />
-              <Route path="/register" element={<RegisterPage />} />
+              <Route path="/request-access" element={<RequestAccessPage />} />
+              <Route path="/register" element={<Navigate to="/request-access" replace />} />
+              <Route path="/change-password" element={<ForcePasswordChangePage />} />
               <Route path="/forgot-password" element={<ForgotPasswordPage />} />
               <Route path="/reset-password" element={<ResetPasswordPage />} />
               <Route
@@ -102,6 +107,14 @@ export function App() {
                   <ProtectedRoute>
                     <CurrenciesPage />
                   </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/admin"
+                element={
+                  <AdminRoute>
+                    <AdminPage />
+                  </AdminRoute>
                 }
               />
               <Route path="*" element={<Navigate to="/" replace />} />

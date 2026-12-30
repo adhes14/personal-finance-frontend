@@ -11,6 +11,7 @@ import {
   LogOut,
   Repeat,
   Scale,
+  Shield,
   TrendingUp,
   Wallet,
 } from 'lucide-react';
@@ -44,6 +45,11 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const { user, logout, sessionExpired, sessionExpiredMessage } = useAuth();
   const { t } = useI18n();
   const navigate = useNavigate();
+
+  const navItems =
+    user?.role === 'admin'
+      ? [...NAV_ITEMS, { to: '/admin', labelKey: 'nav.admin' as TranslationKey, icon: Shield, end: false }]
+      : NAV_ITEMS;
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
@@ -108,7 +114,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
               paddingRight: 'max(1rem, env(safe-area-inset-right, 0px))',
             }}
           >
-            {NAV_ITEMS.map(({ to, labelKey, icon: Icon, end }) => (
+            {navItems.map(({ to, labelKey, icon: Icon, end }) => (
               <NavLink
                 key={to}
                 to={to}
