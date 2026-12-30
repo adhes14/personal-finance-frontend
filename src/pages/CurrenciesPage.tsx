@@ -14,10 +14,12 @@ import {
 import { getErrorMessage } from '../api/errors';
 import { useAuth } from '../auth/AuthContext';
 import { AppLayout } from '../components/AppLayout';
+import { useConfirm } from '../components/ConfirmDialogContext';
 import { db } from '../db/database';
 import { saveLocalRecord, softDeleteLocalRecord } from '../db/mutations';
 import { ALL_CURRENCY_PRESETS, FIAT_CURRENCIES, getCurrencyLabel } from '../domain/currencies';
 import {
+  formatDecimalForInput,
   formatRatePreview,
   normalizeDecimalString,
   resolveExchangeRate,
@@ -37,6 +39,7 @@ export function CurrenciesPage() {
   const { user, updateBaseCurrency } = useAuth();
   const { isOnline } = useSync();
   const { t, locale, intlLocale } = useI18n();
+  const confirm = useConfirm();
 
   const currentBase = user?.base_currency ?? 'USD';
   const isBasePreset = FIAT_CURRENCIES.some((c) => c.code === currentBase.toUpperCase());
@@ -148,7 +151,7 @@ export function CurrenciesPage() {
     setEditingRate(rate);
     setFromUnit(rate.from_unit.toUpperCase());
     setToUnit(rate.to_unit.toUpperCase());
-    setRateValue(rate.rate.replace(/\.?0+$/, '') || rate.rate);
+    setRateValue(formatDecimalForInput(rate.rate, 8));
     setEffectiveDate(rate.effective_date.slice(0, 10));
     setRateError(null);
   }
@@ -225,6 +228,18 @@ export function CurrenciesPage() {
   }
 
   async function handleDeleteRate(rate: ExchangeRate) {
+    const ok = await confirm({
+      title: t('confirm.deleteRateTitle'),
+      message: t('confirm.deleteRateMessage', {
+        from: rate.from_unit.toUpperCase(),
+        to: rate.to_unit.toUpperCase(),
+        date: rate.effective_date.slice(0, 10),
+      }),
+      confirmLabel: t('common.delete'),
+      cancelLabel: t('common.cancel'),
+      variant: 'danger',
+    });
+    if (!ok) return;
     await softDeleteLocalRecord('exchangeRates', rate.id);
     if (editingRate?.id === rate.id) {
       resetRateForm();

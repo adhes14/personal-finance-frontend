@@ -1000,4 +1000,33 @@ export const it: Record<TranslationKey, string> = {
   'planning.noticeAlreadyZero': '"{{name}}" è già azzerata per il {{year}}.',
   'planning.noticeResetZero':
     'Azzerata "{{name}}" ({{year}}) e rimosse tutte le modifiche ({{count}} mesi aggiornati).',
+
+  // Quick Add Balance & Confirmations
+  'quickAdd.accountBalance': 'Saldo: {{amount}}',
+  'confirm.deleteTransactionTitle': 'Eliminare transazione?',
+  'confirm.deleteTransactionMessage':
+    'Eliminare "{{label}}" ({{amount}})? I saldi dei conti e i totali verranno ricalcolati automaticamente.',
+  'confirm.archiveAccountTitle': 'Archiviare conto?',
+  'confirm.archiveAccountMessage':
+    'Archiviare "{{name}}"? Non apparirà nelle nuove transazioni, ma verrà conservata tutta la cronologia.',
+  'confirm.deleteAccountTitle': 'Eliminare conto?',
+  'confirm.deleteAccountMessage':
+    'Eliminare "{{name}}"? Se ha transazioni collegate, verrà archiviato per preservare la cronologia.',
+  'confirm.archiveCategoryTitle': 'Archiviare categoria?',
+  'confirm.archiveCategoryMessage':
+    'Archiviare "{{name}}"? Non apparirà nelle nuove selezioni, ma verrà conservata in report e cronologia.',
+  'confirm.deleteCategoryTitle': 'Eliminare categoria?',
+  'confirm.deleteCategoryMessage':
+    'Eliminare "{{name}}"? Se ha transazioni, piani o sottocategorie collegate, verrà archiviata.',
+  'confirm.deleteRateTitle': 'Eliminare tasso di cambio?',
+  'confirm.deleteRateMessage':
+    'Eliminare il tasso {{from}} → {{to}} valido dal {{date}}?',
+  'confirm.deleteRecurringTitle': 'Eliminare modello ricorrente?',
+  'confirm.deleteRecurringMessage':
+    'Eliminare "{{name}}"? Le transazioni passate create da questo modello non verranno modificate.',
+  'confirm.deleteCheckpointTitle': 'Eliminare punto di riconciliazione?',
+  'confirm.undoDebtPaymentTitle': 'Annullare registrazione prestito?',
+  'confirm.undoMonthlyCloseTitle': 'Annullare chiusura mensile?',
+  'confirm.undoMonthlyCloseMessage':
+    'Rimuovere la transazione di chiusura di {{month}}? I saldi dei conti interessati si aggiorneranno automaticamente.',
 };

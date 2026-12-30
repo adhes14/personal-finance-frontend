@@ -997,6 +997,35 @@ export const en = {
   'planning.noticeAlreadyZero': '"{{name}}" is already cleared to 0 for {{year}}.',
   'planning.noticeResetZero':
     'Reset "{{name}}" ({{year}}) to 0 and cleared all overrides ({{count}} months updated).',
+
+  // Quick Add Balance & Confirmations
+  'quickAdd.accountBalance': 'Balance: {{amount}}',
+  'confirm.deleteTransactionTitle': 'Delete transaction?',
+  'confirm.deleteTransactionMessage':
+    'Delete "{{label}}" ({{amount}})? Account balances and totals will recalculate automatically.',
+  'confirm.archiveAccountTitle': 'Archive account?',
+  'confirm.archiveAccountMessage':
+    'Archive "{{name}}"? It will be hidden from new transactions while preserving all past history.',
+  'confirm.deleteAccountTitle': 'Delete account?',
+  'confirm.deleteAccountMessage':
+    'Delete "{{name}}"? If it has linked transactions, it will be archived instead to preserve your history.',
+  'confirm.archiveCategoryTitle': 'Archive category?',
+  'confirm.archiveCategoryMessage':
+    'Archive "{{name}}"? It will be hidden from new selections while preserving past reports and transactions.',
+  'confirm.deleteCategoryTitle': 'Delete category?',
+  'confirm.deleteCategoryMessage':
+    'Delete "{{name}}"? If it has linked transactions, plans, or subcategories, it will be archived instead.',
+  'confirm.deleteRateTitle': 'Delete exchange rate?',
+  'confirm.deleteRateMessage':
+    'Delete the {{from}} → {{to}} rate effective {{date}}?',
+  'confirm.deleteRecurringTitle': 'Delete recurring template?',
+  'confirm.deleteRecurringMessage':
+    'Delete "{{name}}"? Past transactions created from this template will not be affected.',
+  'confirm.deleteCheckpointTitle': 'Delete reconciliation checkpoint?',
+  'confirm.undoDebtPaymentTitle': 'Revert loan entry?',
+  'confirm.undoMonthlyCloseTitle': 'Undo monthly close?',
+  'confirm.undoMonthlyCloseMessage':
+    'Remove the monthly close transaction for {{month}}? Affected account balances will update automatically.',
 };
 
 export type TranslationKey = keyof typeof en;

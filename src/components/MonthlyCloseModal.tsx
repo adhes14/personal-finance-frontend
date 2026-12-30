@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { CalendarCheck2, Info, Trash2, X } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
+import { useConfirm } from './ConfirmDialogContext';
 import { db } from '../db/database';
 import { saveLocalRecord, softDeleteLocalRecord } from '../db/mutations';
 import { getMonthLabelFull } from '../domain/annualPlan';
@@ -47,6 +48,7 @@ export function MonthlyCloseModal({
 }: MonthlyCloseModalProps) {
   const { user } = useAuth();
   const { t, locale } = useI18n();
+  const confirm = useConfirm();
   const baseCurrency = user?.base_currency ?? 'USD';
   const dialogRef = useRef<HTMLDialogElement | null>(null);
 
@@ -172,6 +174,14 @@ export function MonthlyCloseModal({
   const selectedBankBalance = bankAccount ? (liveBalances.get(bankAccount.id) ?? 0) : 0;
 
   async function handleUndoClose(tx: Transaction) {
+    const ok = await confirm({
+      title: t('confirm.undoMonthlyCloseTitle'),
+      message: t('confirm.undoMonthlyCloseMessage', { month: monthLabel }),
+      confirmLabel: t('common.undo'),
+      cancelLabel: t('common.cancel'),
+      variant: 'danger',
+    });
+    if (!ok) return;
     setBusy(true);
     setError(null);
     try {

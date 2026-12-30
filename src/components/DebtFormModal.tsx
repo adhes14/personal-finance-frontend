@@ -9,7 +9,12 @@ import {
 } from '../domain/debts';
 import { FIAT_CURRENCIES } from '../domain/currencies';
 import { resolveOrBuildFinancingCostCategories } from '../domain/defaultCategories';
-import { formatAmount, normalizeDecimalString, validateDecimalInput } from '../domain/decimal';
+import {
+  formatAmount,
+  formatDecimalForInput,
+  normalizeDecimalString,
+  validateDecimalInput,
+} from '../domain/decimal';
 import {
   getTodayDateInputValue,
   normalizeTransactionDateToISO,
@@ -127,11 +132,16 @@ export function DebtFormModal({
       setScheduleType(editingProfile.schedule_type);
       setStatus(editingProfile.status);
       setCurrencyUnit(linkedAcc?.currency_unit ?? baseCurrency);
-      setPrincipalAmount(editingProfile.principal_amount);
-      setAnnualRate(editingProfile.annual_interest_rate);
+      setPrincipalAmount(formatDecimalForInput(editingProfile.principal_amount, linkedAcc?.precision));
+      setAnnualRate(formatDecimalForInput(editingProfile.annual_interest_rate, 6));
       setTermMonths(String(editingProfile.term_months));
       setInsuranceMode(editingProfile.insurance_mode);
-      setInsuranceValue(editingProfile.insurance_value);
+      setInsuranceValue(
+        formatDecimalForInput(
+          editingProfile.insurance_value,
+          editingProfile.insurance_mode === 'percent_of_balance' ? 6 : linkedAcc?.precision,
+        ),
+      );
       setPrepaymentMode(editingProfile.prepayment_mode);
       setDisbursementDate(toDateInputValue(editingProfile.disbursement_date));
       setFirstPaymentDate(toDateInputValue(editingProfile.first_payment_date));

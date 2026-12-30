@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { AppLayout } from '../components/AppLayout';
+import { useConfirm } from '../components/ConfirmDialogContext';
 import { DebtFormModal } from '../components/DebtFormModal';
 import { DebtPaymentModal } from '../components/DebtPaymentModal';
 import { db } from '../db/database';
@@ -60,6 +61,7 @@ const STATUS_BADGE: Record<DebtStatus, string> = {
 export function DebtsPage() {
   const { user } = useAuth();
   const { t } = useI18n();
+  const confirm = useConfirm();
   const baseCurrency = user?.base_currency ?? 'USD';
   const currentYM = useMemo(() => getCurrentYearMonth(), []);
 
@@ -314,7 +316,14 @@ export function DebtsPage() {
     const confirmMsg = group.isDisbursement
       ? t('debts.confirmUndoDisbursement', { amount: amountStr, name: progress.profile.name })
       : t('debts.confirmUndoPayment', { amount: amountStr });
-    if (!window.confirm(confirmMsg)) return;
+    const ok = await confirm({
+      title: t('confirm.undoDebtPaymentTitle'),
+      message: confirmMsg,
+      confirmLabel: t('common.undo'),
+      cancelLabel: t('common.cancel'),
+      variant: 'danger',
+    });
+    if (!ok) return;
 
     const txIds = group.transactions.map((tx) => tx.id);
     const extraWrites = [];

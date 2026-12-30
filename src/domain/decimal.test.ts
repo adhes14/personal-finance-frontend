@@ -3,6 +3,7 @@ import type { ExchangeRate } from '../types/domain';
 import {
   convertToBaseCurrency,
   formatAmount,
+  formatDecimalForInput,
   normalizeDecimalString,
   resolveExchangeRate,
   validateDecimalInput,
@@ -32,6 +33,9 @@ function makeRate(
 describe('decimal utilities', () => {
   it('validates decimal places up to 8 and enforces sign/zero options', () => {
     expect(validateDecimalInput('123.45', 2)).toBeNull();
+    expect(validateDecimalInput('5.00000000', 2)).toBeNull();
+    expect(validateDecimalInput('5.50000000', 2)).toBeNull();
+    expect(validateDecimalInput('10.00', 0)).toBeNull();
     expect(validateDecimalInput('123.456', 2)).toContain('Maximum 2');
     expect(validateDecimalInput('0.12345678', 8)).toBeNull();
     expect(validateDecimalInput('0.123456789', 8)).toContain('Maximum 8');
@@ -40,6 +44,23 @@ describe('decimal utilities', () => {
     expect(validateDecimalInput('-5', 2, { allowNegative: false })).not.toBeNull();
     expect(validateDecimalInput('0', 2, { allowZero: false })).not.toBeNull();
     expect(validateDecimalInput('', 2)).not.toBeNull();
+  });
+
+  it('formats decimal values cleanly for input editing', () => {
+    expect(formatDecimalForInput('5.00000000', 2)).toBe('5');
+    expect(formatDecimalForInput('5.50000000', 2)).toBe('5.5');
+    expect(formatDecimalForInput('5.25000000', 2)).toBe('5.25');
+    expect(formatDecimalForInput('100', 2)).toBe('100');
+    expect(formatDecimalForInput('100.00', 2)).toBe('100');
+    expect(formatDecimalForInput('0.00150000', 8)).toBe('0.0015');
+    expect(formatDecimalForInput('0.12345678', 8)).toBe('0.12345678');
+    expect(formatDecimalForInput('-0.00000000', 2)).toBe('0');
+    expect(formatDecimalForInput('-12.3000', 2)).toBe('-12.3');
+    expect(formatDecimalForInput('5.12500000', 2)).toBe('5.125');
+    expect(formatDecimalForInput(1e-7, 8)).toBe('0.0000001');
+    expect(formatDecimalForInput(null)).toBe('');
+    expect(formatDecimalForInput(undefined)).toBe('');
+    expect(formatDecimalForInput('')).toBe('');
   });
 
   it('normalizes and formats amounts accurately', () => {

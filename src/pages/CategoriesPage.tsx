@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { AppLayout } from '../components/AppLayout';
+import { useConfirm } from '../components/ConfirmDialogContext';
 import { db } from '../db/database';
 import { saveLocalRecord } from '../db/mutations';
 import {
@@ -35,6 +36,7 @@ interface CategoryFormState {
 export function CategoriesPage() {
   const { user } = useAuth();
   const { t, locale } = useI18n();
+  const confirm = useConfirm();
 
   const [activeType, setActiveType] = useState<CategoryType>('expense');
   const [showArchived, setShowArchived] = useState(false);
@@ -224,6 +226,16 @@ export function CategoriesPage() {
   }
 
   async function handleToggleArchive(category: Category) {
+    if (!category.is_archived) {
+      const ok = await confirm({
+        title: t('confirm.archiveCategoryTitle'),
+        message: t('confirm.archiveCategoryMessage', { name: category.name }),
+        confirmLabel: t('common.archive'),
+        cancelLabel: t('common.cancel'),
+        variant: 'warning',
+      });
+      if (!ok) return;
+    }
     await saveLocalRecord('categories', { ...category, is_archived: !category.is_archived });
     setNotice({
       kind: 'info',
@@ -234,6 +246,14 @@ export function CategoriesPage() {
   }
 
   async function handleDelete(category: Category) {
+    const ok = await confirm({
+      title: t('confirm.deleteCategoryTitle'),
+      message: t('confirm.deleteCategoryMessage', { name: category.name }),
+      confirmLabel: t('common.delete'),
+      cancelLabel: t('common.cancel'),
+      variant: 'danger',
+    });
+    if (!ok) return;
     const result = await deleteOrArchiveCategory(category.id);
     if (result === 'archived') {
       setNotice({

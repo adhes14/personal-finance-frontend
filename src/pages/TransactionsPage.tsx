@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { AppLayout } from '../components/AppLayout';
+import { useConfirm } from '../components/ConfirmDialogContext';
 import { MonthlyCloseModal } from '../components/MonthlyCloseModal';
 import { useQuickAdd } from '../components/QuickAddContext';
 import { db } from '../db/database';
@@ -60,6 +61,7 @@ function readStoredGroupBy(): TransactionGroupBy {
 export function TransactionsPage() {
   const { user } = useAuth();
   const { t, locale } = useI18n();
+  const confirm = useConfirm();
   const baseCurrency = user?.base_currency ?? 'USD';
   const { openCreate, openEdit } = useQuickAdd();
 
@@ -224,6 +226,20 @@ export function TransactionsPage() {
   }
 
   async function handleDelete(tx: Transaction) {
+    const fromAcc = accountById.get(tx.account_id);
+    const amountStr = fromAcc
+      ? formatAmount(tx.amount, fromAcc.precision, fromAcc.currency_unit)
+      : tx.amount;
+    const categoryLabel = tx.category_id ? formatCategoryPath(tx.category_id, categories) : '';
+    const label = tx.note.trim() || categoryLabel || fromAcc?.name || t('common.noNote');
+    const ok = await confirm({
+      title: t('confirm.deleteTransactionTitle'),
+      message: t('confirm.deleteTransactionMessage', { label, amount: amountStr }),
+      confirmLabel: t('common.delete'),
+      cancelLabel: t('common.cancel'),
+      variant: 'danger',
+    });
+    if (!ok) return;
     await softDeleteLocalRecord('transactions', tx.id);
   }
 

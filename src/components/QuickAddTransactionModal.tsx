@@ -6,10 +6,11 @@ import { useAuth } from '../auth/AuthContext';
 import { db } from '../db/database';
 import { saveLocalRecord } from '../db/mutations';
 import { getAccountTypeLabel, getCategoryTypeLabel } from '../domain/currencies';
-import { formatRatePreview } from '../domain/decimal';
+import { formatAmount, formatDecimalForInput, formatRatePreview } from '../domain/decimal';
 import {
   buildCategorySelectOptions,
   calculateImplicitRate,
+  computeAccountBalances,
   getGoalCategoryTypeForAccount,
   getTodayDateInputValue,
   isDualUnitTransfer,
@@ -70,6 +71,16 @@ export function QuickAddTransactionModal() {
     () => db.exchangeRates.filter((r) => r.deleted_at === null).toArray(),
     [],
     [],
+  );
+  const transactions = useLiveQuery(
+    () => db.transactions.filter((tx) => tx.deleted_at === null).toArray(),
+    [],
+    [],
+  );
+
+  const accountBalances = useMemo(
+    () => computeAccountBalances(accounts, transactions),
+    [accounts, transactions],
   );
 
   const activeAccounts = useMemo(() => {
@@ -148,13 +159,21 @@ export function QuickAddTransactionModal() {
         editingTransaction.type === 'income' || editingTransaction.type === 'transfer'
           ? editingTransaction.type
           : 'expense';
+      const editFromAcc = accounts.find((a) => a.id === editingTransaction.account_id);
+      const editToAcc = editingTransaction.to_account_id
+        ? accounts.find((a) => a.id === editingTransaction.to_account_id)
+        : undefined;
       setType(txType);
       setAccountId(editingTransaction.account_id);
       setToAccountId(editingTransaction.to_account_id ?? '');
       setCategoryId(editingTransaction.category_id ?? '');
-      setAmount(editingTransaction.amount);
-      setToAmount(editingTransaction.to_amount ?? '');
-      setManualFrozenRate(editingTransaction.frozen_exchange_rate);
+      setAmount(formatDecimalForInput(editingTransaction.amount, editFromAcc?.precision));
+      setToAmount(
+        editingTransaction.to_amount
+          ? formatDecimalForInput(editingTransaction.to_amount, editToAcc?.precision)
+          : '',
+      );
+      setManualFrozenRate(formatDecimalForInput(editingTransaction.frozen_exchange_rate, 8));
       setTransactionDate(toDateInputValue(editingTransaction.transaction_date));
       setNote(editingTransaction.note);
       return;
@@ -412,6 +431,18 @@ export function QuickAddTransactionModal() {
                   </option>
                 ))}
               </select>
+              {fromAccount && (
+                <p className="mt-1 flex items-center justify-between gap-2 px-0.5 text-[11px] text-slate-400">
+                  <span>{t('common.balance')}</span>
+                  <span className="font-mono tabular-nums text-slate-300">
+                    {formatAmount(
+                      accountBalances.get(fromAccount.id) ?? 0,
+                      fromAccount.precision,
+                      fromAccount.currency_unit,
+                    )}
+                  </span>
+                </p>
+              )}
             </div>
           </div>
 
@@ -428,21 +459,35 @@ export function QuickAddTransactionModal() {
                 {destinationOptions.length === 0 ? (
                   <p className="text-xs text-amber-300">{t('quickAdd.addSecondAccount')}</p>
                 ) : (
-                  <select
-                    id="qa-to-account"
-                    value={toAccountId}
-                    onChange={(e) => {
-                      setToAccountId(e.target.value);
-                      setManualFrozenRate('');
-                    }}
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
-                  >
-                    {destinationOptions.map((acc) => (
-                      <option key={acc.id} value={acc.id}>
-                        {acc.name} ({acc.currency_unit.toUpperCase()} · {getAccountTypeLabel(acc.type, locale)})
-                      </option>
-                    ))}
-                  </select>
+                  <>
+                    <select
+                      id="qa-to-account"
+                      value={toAccountId}
+                      onChange={(e) => {
+                        setToAccountId(e.target.value);
+                        setManualFrozenRate('');
+                      }}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
+                    >
+                      {destinationOptions.map((acc) => (
+                        <option key={acc.id} value={acc.id}>
+                          {acc.name} ({acc.currency_unit.toUpperCase()} · {getAccountTypeLabel(acc.type, locale)})
+                        </option>
+                      ))}
+                    </select>
+                    {toAccount && (
+                      <p className="mt-1 flex items-center justify-between gap-2 px-0.5 text-[11px] text-slate-400">
+                        <span>{t('common.balance')}</span>
+                        <span className="font-mono tabular-nums text-slate-300">
+                          {formatAmount(
+                            accountBalances.get(toAccount.id) ?? 0,
+                            toAccount.precision,
+                            toAccount.currency_unit,
+                          )}
+                        </span>
+                      </p>
+                    )}
+                  </>
                 )}
               </div>
 

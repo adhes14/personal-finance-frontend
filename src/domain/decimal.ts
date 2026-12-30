@@ -35,7 +35,8 @@ export function validateDecimalInput(
 
   const maxDec = clampPrecision(maxDecimals);
   const parts = trimmed.split('.');
-  if (parts[1] && parts[1].length > maxDec) {
+  const significantFrac = parts[1] ? parts[1].replace(/0+$/, '') : '';
+  if (significantFrac.length > maxDec) {
     return maxDec === 0
       ? t('validation.wholeNumbersOnly')
       : t(maxDec === 1 ? 'validation.maxDecimalsOne' : 'validation.maxDecimalsMany', { max: maxDec });
@@ -68,6 +69,38 @@ export function normalizeDecimalString(raw: string, precision: number): string {
   }
   const normalized = Object.is(numeric, -0) ? 0 : numeric;
   return normalized.toFixed(maxDec);
+}
+
+/**
+ * Formats a decimal value for editing inside an <input>, stripping insignificant
+ * trailing fractional zeros (e.g. "5.00000000" -> "5", "5.50000000" -> "5.5",
+ * "0.00150000" -> "0.0015") without silently rounding significant digits.
+ */
+export function formatDecimalForInput(
+  raw: string | number | null | undefined,
+  maxPrecision?: number,
+): string {
+  if (raw === null || raw === undefined) return '';
+  const cleaned = String(raw).trim().replace(/,/g, '');
+  if (!cleaned) return '';
+
+  if (/^-?\d+(?:\.\d+)?$/.test(cleaned)) {
+    const isNegative = cleaned.startsWith('-');
+    const unsigned = isNegative ? cleaned.slice(1) : cleaned;
+    const [intPartRaw, fracPartRaw = ''] = unsigned.split('.');
+    const intPart = intPartRaw.replace(/^0+(?=\d)/, '') || '0';
+    const fracPart = fracPartRaw.replace(/0+$/, '');
+    if (intPart === '0' && fracPart === '') return '0';
+    const body = fracPart ? `${intPart}.${fracPart}` : intPart;
+    return isNegative ? `-${body}` : body;
+  }
+
+  const numeric = Number(cleaned);
+  if (!Number.isFinite(numeric)) return cleaned;
+  if (numeric === 0 || Object.is(numeric, -0)) return '0';
+
+  const maxDec = clampPrecision(maxPrecision ?? 8);
+  return numeric.toFixed(maxDec).replace(/(\.\d*?[1-9])0+$/u, '$1').replace(/\.0+$/u, '');
 }
 
 /**

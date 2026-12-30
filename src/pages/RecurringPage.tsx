@@ -15,11 +15,17 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { AppLayout } from '../components/AppLayout';
+import { useConfirm } from '../components/ConfirmDialogContext';
 import { db } from '../db/database';
 import { saveLocalRecord, saveLocalRecordsBatch, softDeleteLocalRecord } from '../db/mutations';
 import { getMonthLabelFull } from '../domain/annualPlan';
 import { getAccountTypeLabel, getCategoryTypeLabel } from '../domain/currencies';
-import { formatAmount, normalizeDecimalString, validateDecimalInput } from '../domain/decimal';
+import {
+  formatAmount,
+  formatDecimalForInput,
+  normalizeDecimalString,
+  validateDecimalInput,
+} from '../domain/decimal';
 import {
   buildRecurringConfirmationBatch,
   clampDayOfMonth,
@@ -57,6 +63,7 @@ interface TemplateFormState {
 export function RecurringPage() {
   const { user } = useAuth();
   const { t, locale } = useI18n();
+  const confirm = useConfirm();
   const baseCurrency = user?.base_currency ?? 'USD';
 
   const [selectedYM, setSelectedYM] = useState(getCurrentYearMonth);
@@ -142,9 +149,10 @@ export function RecurringPage() {
         if (existing && existing.date.slice(0, 7) === expectedDate.slice(0, 7)) {
           next[tpl.id] = existing;
         } else {
+          const fromAcc = accountById.get(tpl.account_id);
           next[tpl.id] = {
             selected: !confirmedMap.has(tpl.id),
-            amount: tpl.default_amount,
+            amount: formatDecimalForInput(tpl.default_amount, fromAcc?.precision),
             toAmount: '',
             date: expectedDate,
           };
@@ -152,7 +160,7 @@ export function RecurringPage() {
       }
       return next;
     });
-  }, [activeTemplates, selectedYM, confirmedMap]);
+  }, [activeTemplates, selectedYM, confirmedMap, accountById]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -252,6 +260,7 @@ export function RecurringPage() {
   }
 
   function openEditModal(tpl: RecurringTemplate) {
+    const fromAcc = accountById.get(tpl.account_id);
     setEditingTemplate(tpl);
     setForm({
       name: tpl.name,
@@ -259,7 +268,7 @@ export function RecurringPage() {
       accountId: tpl.account_id,
       toAccountId: tpl.to_account_id ?? '',
       categoryId: tpl.category_id ?? '',
-      defaultAmount: tpl.default_amount,
+      defaultAmount: formatDecimalForInput(tpl.default_amount, fromAcc?.precision),
       dayOfMonth: tpl.day_of_month,
       note: tpl.note,
     });
@@ -671,7 +680,19 @@ export function RecurringPage() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => void softDeleteLocalRecord('recurringTemplates', tpl.id)}
+                        onClick={() => {
+                          void (async () => {
+                            const ok = await confirm({
+                              title: t('confirm.deleteRecurringTitle'),
+                              message: t('confirm.deleteRecurringMessage', { name: tpl.name }),
+                              confirmLabel: t('common.delete'),
+                              cancelLabel: t('common.cancel'),
+                              variant: 'danger',
+                            });
+                            if (!ok) return;
+                            await softDeleteLocalRecord('recurringTemplates', tpl.id);
+                          })();
+                        }}
                         aria-label={t('common.deleteItem', { name: tpl.name })}
                         className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-rose-300"
                       >

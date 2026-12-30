@@ -1000,4 +1000,33 @@ export const es419: Record<TranslationKey, string> = {
   'planning.noticeAlreadyZero': '"{{name}}" ya está en 0 para {{year}}.',
   'planning.noticeResetZero':
     'Se puso "{{name}}" ({{year}}) en 0 y se eliminaron los ajustes ({{count}} meses actualizados).',
+
+  // Quick Add Balance & Confirmations
+  'quickAdd.accountBalance': 'Saldo: {{amount}}',
+  'confirm.deleteTransactionTitle': '¿Eliminar transacción?',
+  'confirm.deleteTransactionMessage':
+    '¿Eliminar "{{label}}" ({{amount}})? Los saldos de las cuentas y totales se recalcularán automáticamente.',
+  'confirm.archiveAccountTitle': '¿Archivar cuenta?',
+  'confirm.archiveAccountMessage':
+    '¿Archivar "{{name}}"? Dejará de aparecer en nuevas transacciones, pero se conservará todo su historial.',
+  'confirm.deleteAccountTitle': '¿Eliminar cuenta?',
+  'confirm.deleteAccountMessage':
+    '¿Eliminar "{{name}}"? Si tiene transacciones asociadas, se archivará en su lugar para conservar tu historial.',
+  'confirm.archiveCategoryTitle': '¿Archivar categoría?',
+  'confirm.archiveCategoryMessage':
+    '¿Archivar "{{name}}"? Dejará de aparecer en nuevas selecciones, pero se conservará en reportes e historial.',
+  'confirm.deleteCategoryTitle': '¿Eliminar categoría?',
+  'confirm.deleteCategoryMessage':
+    '¿Eliminar "{{name}}"? Si tiene transacciones, planes o subcategorías asociadas, se archivará en su lugar.',
+  'confirm.deleteRateTitle': '¿Eliminar tasa de cambio?',
+  'confirm.deleteRateMessage':
+    '¿Eliminar la tasa {{from}} → {{to}} vigente desde {{date}}?',
+  'confirm.deleteRecurringTitle': '¿Eliminar plantilla recurrente?',
+  'confirm.deleteRecurringMessage':
+    '¿Eliminar "{{name}}"? Las transacciones pasadas creadas desde esta plantilla no se verán afectadas.',
+  'confirm.deleteCheckpointTitle': '¿Eliminar punto de conciliación?',
+  'confirm.undoDebtPaymentTitle': '¿Revertir registro del préstamo?',
+  'confirm.undoMonthlyCloseTitle': '¿Deshacer cierre mensual?',
+  'confirm.undoMonthlyCloseMessage':
+    '¿Eliminar la transacción de cierre de {{month}}? Los saldos afectados se actualizarán automáticamente.',
 };
