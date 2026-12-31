@@ -414,6 +414,7 @@ export const it: Record<TranslationKey, string> = {
   'quickAdd.noCategoriesForType': 'Nessuna categoria attiva di tipo {{type}}. Creane una in Categorie.',
   'quickAdd.frozenRateLabel': 'Tasso congelato (1 {{from}} → {{to}})',
   'quickAdd.autoRate': 'Auto: {{rate}}',
+  'quickAdd.autoRateIndirect': 'Auto: {{rate}} (tramite {{path}})',
   'quickAdd.autoFrozenPlaceholder': '{{rate}} (congelato auto)',
   'quickAdd.enterRatePlaceholder': 'Inserisci il tasso da congelare...',
   'quickAdd.missingFrozenRate':
@@ -548,8 +549,10 @@ export const it: Record<TranslationKey, string> = {
   'currencies.noticeRateDeleted': 'Tasso {{from}} → {{to}} eliminato.',
   'currencies.coverageTitle': 'Copertura valute conti attivi',
   'currencies.coverageSubtitle':
-    'Valute e attività diverse da quella di base usate nei conti attivi (i tassi inversi sono calcolati automaticamente).',
+    'Valute e attività diverse da quella di base usate nei conti attivi (i tassi inversi e indiretti sono calcolati automaticamente).',
   'currencies.inverseSuffix': ' (inverso)',
+  'currencies.indirectSuffix': ' (tramite {{path}})',
+  'currencies.alsoResolves': 'Risolve anche: 1 {{from}} ≈ {{rate}} {{base}} (tramite {{path}})',
   'currencies.setRate': 'Imposta tasso',
   'currencies.editRateTitle': 'Modifica tasso di cambio',
   'currencies.addRateTitle': 'Aggiungi tasso manuale',

@@ -412,6 +412,7 @@ export const en = {
   'quickAdd.noCategoriesForType': 'No active {{type}} categories found. Create one in Categories.',
   'quickAdd.frozenRateLabel': 'Frozen Rate (1 {{from}} → {{to}})',
   'quickAdd.autoRate': 'Auto: {{rate}}',
+  'quickAdd.autoRateIndirect': 'Auto: {{rate}} (via {{path}})',
   'quickAdd.autoFrozenPlaceholder': '{{rate}} (auto-frozen)',
   'quickAdd.enterRatePlaceholder': 'Enter rate to freeze...',
   'quickAdd.missingFrozenRate':
@@ -545,8 +546,10 @@ export const en = {
   'currencies.noticeRateDeleted': 'Deleted rate {{from}} → {{to}}.',
   'currencies.coverageTitle': 'Active Account Unit Coverage',
   'currencies.coverageSubtitle':
-    'Non-base currencies and assets currently used in your active accounts (inverse rates are calculated automatically).',
+    'Non-base currencies and assets currently used in your active accounts (inverse and indirect rates are calculated automatically).',
   'currencies.inverseSuffix': ' (inverse)',
+  'currencies.indirectSuffix': ' (via {{path}})',
+  'currencies.alsoResolves': 'Also resolves: 1 {{from}} ≈ {{rate}} {{base}} (via {{path}})',
   'currencies.setRate': 'Set Rate',
   'currencies.editRateTitle': 'Edit Exchange Rate',
   'currencies.addRateTitle': 'Add Manual Rate',

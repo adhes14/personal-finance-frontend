@@ -74,7 +74,8 @@ export interface ResolveFrozenRateParams {
 
 export interface FrozenRateResolution {
   rate: string | null;
-  source: 'identity' | 'transfer_derived' | 'manual' | 'inverse' | 'missing';
+  source: 'identity' | 'transfer_derived' | 'manual' | 'inverse' | 'indirect' | 'missing';
+  path?: string[];
 }
 
 /**
@@ -110,9 +111,16 @@ export function resolveFrozenRateForTransaction(
 
   const resolved = resolveExchangeRate(fromUnit, base, exchangeRates);
   if (resolved.rate !== null) {
+    const source =
+      resolved.source === 'inverse'
+        ? 'inverse'
+        : resolved.source === 'indirect'
+          ? 'indirect'
+          : 'manual';
     return {
       rate: normalizeDecimalString(String(resolved.rate), 8),
-      source: resolved.source === 'inverse' ? 'inverse' : 'manual',
+      source,
+      path: resolved.path,
     };
   }
 

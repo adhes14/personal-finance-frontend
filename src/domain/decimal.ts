@@ -140,19 +140,73 @@ export function formatRatePreview(rate: number): string {
 
 export interface ExchangeRateResolution {
   rate: number | null;
-  source: 'identity' | 'direct' | 'inverse' | 'missing';
+  source: 'identity' | 'direct' | 'inverse' | 'indirect' | 'missing';
   record?: ExchangeRate;
+  path?: string[];
+  records?: ExchangeRate[];
+}
+
+export interface ResolveExchangeRateOptions {
+  maxHops?: number;
+}
+
+const DEFAULT_MAX_RATE_HOPS = 4;
+
+interface DirectedEdge {
+  from: string;
+  to: string;
+  rate: number;
+  isInverse: boolean;
+  record: ExchangeRate;
+  effectiveMs: number;
+  updatedMs: number;
+}
+
+interface PathCandidate {
+  node: string;
+  rate: number;
+  path: string[];
+  records: ExchangeRate[];
+  minEffectiveMs: number;
+  minUpdatedMs: number;
+  inverseCount: number;
+}
+
+function compareDirectedEdgeFreshness(a: DirectedEdge, b: DirectedEdge): number {
+  if (b.effectiveMs !== a.effectiveMs) return b.effectiveMs - a.effectiveMs;
+  if (b.updatedMs !== a.updatedMs) return b.updatedMs - a.updatedMs;
+  if (a.isInverse !== b.isInverse) return a.isInverse ? 1 : -1;
+  return 0;
+}
+
+function comparePathCandidates(a: PathCandidate, b: PathCandidate): number {
+  if (b.minEffectiveMs !== a.minEffectiveMs) return b.minEffectiveMs - a.minEffectiveMs;
+  if (b.minUpdatedMs !== a.minUpdatedMs) return b.minUpdatedMs - a.minUpdatedMs;
+  if (a.inverseCount !== b.inverseCount) return a.inverseCount - b.inverseCount;
+  const keyA = a.path.join('->');
+  const keyB = b.path.join('->');
+  if (keyA < keyB) return -1;
+  if (keyA > keyB) return 1;
+  return 0;
+}
+
+function directedKey(from: string, to: string): string {
+  return `${from}\0${to}`;
 }
 
 /**
  * Resolves the latest manual exchange rate from `fromUnit` to `toUnit`.
- * Picks the most recent record by effective_date (then updated_at) and
- * automatically computes the inverse rate (1 / rate) if only the opposite pair exists.
+ * Priority:
+ * 1. identity (`from === to`)
+ * 2. 1-hop direct or inverse (latest by effective_date, updated_at, direct over inverse)
+ * 3. Shortest indirect path (BFS up to `maxHops`, default 4), tie-broken by freshest
+ *    oldest leg (`min(effective_date)`), `min(updated_at)`, fewest inversions, and path order.
  */
 export function resolveExchangeRate(
   fromUnit: string,
   toUnit: string,
   rates: ExchangeRate[],
+  options: ResolveExchangeRateOptions = {},
 ): ExchangeRateResolution {
   const from = fromUnit.trim().toUpperCase();
   const to = toUnit.trim().toUpperCase();
@@ -161,53 +215,171 @@ export function resolveExchangeRate(
     return { rate: null, source: 'missing' };
   }
   if (from === to) {
-    return { rate: 1, source: 'identity' };
+    return { rate: 1, source: 'identity', path: [from] };
   }
 
-  interface Candidate {
-    rate: number;
-    source: 'direct' | 'inverse';
-    record: ExchangeRate;
-    effectiveMs: number;
-    updatedMs: number;
-  }
+  const maxHops = Math.max(1, Math.trunc(options.maxHops ?? DEFAULT_MAX_RATE_HOPS));
 
-  const candidates: Candidate[] = [];
+  // Keep the latest valid direct record per oriented pair (A -> B).
+  const latestDirect = new Map<string, DirectedEdge>();
+  const neighbors = new Map<string, Set<string>>();
+
+  const addNeighbor = (u: string, v: string) => {
+    let set = neighbors.get(u);
+    if (!set) {
+      set = new Set<string>();
+      neighbors.set(u, set);
+    }
+    set.add(v);
+  };
 
   for (const r of rates) {
     if (r.deleted_at !== null) continue;
     const rf = r.from_unit.trim().toUpperCase();
     const rt = r.to_unit.trim().toUpperCase();
+    if (!rf || !rt || rf === rt) continue;
+
     const value = Number(r.rate);
     if (!Number.isFinite(value) || value <= 0) continue;
 
     const effectiveMs = Date.parse(r.effective_date) || 0;
     const updatedMs = Date.parse(r.updated_at) || 0;
 
-    if (rf === from && rt === to) {
-      candidates.push({ rate: value, source: 'direct', record: r, effectiveMs, updatedMs });
-    } else if (rf === to && rt === from) {
-      candidates.push({ rate: 1 / value, source: 'inverse', record: r, effectiveMs, updatedMs });
+    const edge: DirectedEdge = {
+      from: rf,
+      to: rt,
+      rate: value,
+      isInverse: false,
+      record: r,
+      effectiveMs,
+      updatedMs,
+    };
+
+    const key = directedKey(rf, rt);
+    const existing = latestDirect.get(key);
+    if (!existing || compareDirectedEdgeFreshness(edge, existing) < 0) {
+      latestDirect.set(key, edge);
     }
+
+    addNeighbor(rf, rt);
+    addNeighbor(rt, rf);
   }
 
-  if (candidates.length === 0) {
+  const pickBestDirectedEdge = (u: string, v: string): DirectedEdge | null => {
+    const forward = latestDirect.get(directedKey(u, v));
+    const backward = latestDirect.get(directedKey(v, u));
+    if (!forward && !backward) return null;
+
+    let best: DirectedEdge | null = forward ?? null;
+    if (backward) {
+      const invRate = 1 / backward.rate;
+      if (Number.isFinite(invRate) && invRate > 0) {
+        const invEdge: DirectedEdge = {
+          from: u,
+          to: v,
+          rate: invRate,
+          isInverse: true,
+          record: backward.record,
+          effectiveMs: backward.effectiveMs,
+          updatedMs: backward.updatedMs,
+        };
+        if (!best || compareDirectedEdgeFreshness(invEdge, best) < 0) {
+          best = invEdge;
+        }
+      }
+    }
+    return best;
+  };
+
+  // Fast path: 1-hop direct or inverse always wins over indirect routes.
+  const oneHop = pickBestDirectedEdge(from, to);
+  if (oneHop) {
+    return {
+      rate: oneHop.rate,
+      source: oneHop.isInverse ? 'inverse' : 'direct',
+      record: oneHop.record,
+      path: [from, to],
+      records: [oneHop.record],
+    };
+  }
+
+  if (maxHops < 2 || !neighbors.has(from) || !neighbors.has(to)) {
     return { rate: null, source: 'missing' };
   }
 
-  candidates.sort((a, b) => {
-    if (b.effectiveMs !== a.effectiveMs) return b.effectiveMs - a.effectiveMs;
-    if (b.updatedMs !== a.updatedMs) return b.updatedMs - a.updatedMs;
-    if (a.source !== b.source) return a.source === 'direct' ? -1 : 1;
-    return 0;
-  });
+  // BFS by depth over simple paths to find all shortest paths (minimum hops).
+  const minDepth = new Map<string, number>([[from, 0]]);
+  let frontier: PathCandidate[] = [
+    {
+      node: from,
+      rate: 1,
+      path: [from],
+      records: [],
+      minEffectiveMs: Number.POSITIVE_INFINITY,
+      minUpdatedMs: Number.POSITIVE_INFINITY,
+      inverseCount: 0,
+    },
+  ];
 
-  const best = candidates[0];
-  return {
-    rate: best.rate,
-    source: best.source,
-    record: best.record,
-  };
+  for (let depth = 1; depth <= maxHops && frontier.length > 0; depth++) {
+    const nextFrontier: PathCandidate[] = [];
+    const targetCandidates: PathCandidate[] = [];
+    const discoveredAtThisDepth = new Set<string>();
+
+    for (const current of frontier) {
+      const adj = neighbors.get(current.node);
+      if (!adj) continue;
+
+      for (const nextNode of adj) {
+        if (current.path.includes(nextNode)) continue;
+        const knownDepth = minDepth.get(nextNode);
+        if (knownDepth !== undefined && knownDepth < depth) continue;
+
+        const edge = pickBestDirectedEdge(current.node, nextNode);
+        if (!edge) continue;
+
+        const nextRate = current.rate * edge.rate;
+        if (!Number.isFinite(nextRate) || nextRate <= 0) continue;
+
+        const candidate: PathCandidate = {
+          node: nextNode,
+          rate: nextRate,
+          path: [...current.path, nextNode],
+          records: [...current.records, edge.record],
+          minEffectiveMs: Math.min(current.minEffectiveMs, edge.effectiveMs),
+          minUpdatedMs: Math.min(current.minUpdatedMs, edge.updatedMs),
+          inverseCount: current.inverseCount + (edge.isInverse ? 1 : 0),
+        };
+
+        if (nextNode === to) {
+          targetCandidates.push(candidate);
+        } else if (depth < maxHops) {
+          discoveredAtThisDepth.add(nextNode);
+          nextFrontier.push(candidate);
+        }
+      }
+    }
+
+    if (targetCandidates.length > 0) {
+      targetCandidates.sort(comparePathCandidates);
+      const best = targetCandidates[0];
+      return {
+        rate: best.rate,
+        source: 'indirect',
+        path: best.path,
+        records: best.records,
+      };
+    }
+
+    for (const node of discoveredAtThisDepth) {
+      if (!minDepth.has(node)) {
+        minDepth.set(node, depth);
+      }
+    }
+    frontier = nextFrontier;
+  }
+
+  return { rate: null, source: 'missing' };
 }
 
 export interface BaseConversionResult {

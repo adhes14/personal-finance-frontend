@@ -731,7 +731,16 @@ export function QuickAddTransactionModal() {
                 </label>
                 {frozenRateResolution?.rate && !manualFrozenRate && (
                   <span className="text-[11px] text-emerald-400">
-                    {t('quickAdd.autoRate', { rate: formatRatePreview(Number(frozenRateResolution.rate)) })}
+                    {frozenRateResolution.source === 'indirect' &&
+                    frozenRateResolution.path &&
+                    frozenRateResolution.path.length > 2
+                      ? t('quickAdd.autoRateIndirect', {
+                          rate: formatRatePreview(Number(frozenRateResolution.rate)),
+                          path: frozenRateResolution.path.slice(1, -1).join(' → '),
+                        })
+                      : t('quickAdd.autoRate', {
+                          rate: formatRatePreview(Number(frozenRateResolution.rate)),
+                        })}
                   </span>
                 )}
               </div>
