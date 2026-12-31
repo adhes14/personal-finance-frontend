@@ -100,6 +100,8 @@ describe('aiQuickAdd helpers', () => {
     expect(payload.accounts).toHaveLength(2);
     expect(payload.accounts.every((a) => !('initial_balance' in a))).toBe(true);
     expect(payload.categories.find((c) => c.id === 'cat-child')?.parent_name).toBe('Comida');
+    expect(payload.categories.some((c) => c.id === 'cat-parent')).toBe(false);
+    expect(payload.categories.some((c) => c.id === 'cat-sav')).toBe(false);
   });
 
   it('keeps existing defaults when AI omits account or date', () => {

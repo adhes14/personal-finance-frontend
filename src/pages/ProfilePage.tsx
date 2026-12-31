@@ -15,6 +15,7 @@ import {
 import { getErrorMessage } from '../api/errors';
 import { useAuth } from '../auth/AuthContext';
 import { AppLayout } from '../components/AppLayout';
+import { LanguageSelector } from '../components/LanguageSelector';
 import { evaluatePasswordPolicy, isStrongPassword } from '../domain/passwordPolicy';
 import { useI18n } from '../i18n/I18nContext';
 import { useSync } from '../sync/SyncContext';
@@ -146,6 +147,12 @@ export function ProfilePage() {
                       {t('profile.aiDisabled')}
                     </span>
                   )}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-slate-400">{t('profile.languageLabel')}</dt>
+                <dd>
+                  <LanguageSelector />
                 </dd>
               </div>
             </dl>

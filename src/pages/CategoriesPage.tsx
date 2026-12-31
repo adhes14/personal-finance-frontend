@@ -16,7 +16,7 @@ import { useAuth } from '../auth/AuthContext';
 import { AppLayout } from '../components/AppLayout';
 import { useConfirm } from '../components/ConfirmDialogContext';
 import { db } from '../db/database';
-import { saveLocalRecord } from '../db/mutations';
+import { saveLocalRecord, saveLocalRecordsBatch } from '../db/mutations';
 import {
   deleteOrArchiveCategory,
   reorderSiblingCategories,
@@ -32,6 +32,7 @@ interface CategoryFormState {
   name: string;
   type: CategoryType;
   parentId: string;
+  createDefaultSub: boolean;
 }
 
 export function CategoriesPage() {
@@ -48,6 +49,7 @@ export function CategoriesPage() {
     name: '',
     type: 'expense',
     parentId: '',
+    createDefaultSub: true,
   });
   const [formError, setFormError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ kind: 'info' | 'warning'; text: string } | null>(null);
@@ -119,14 +121,14 @@ export function CategoriesPage() {
 
   function openCreateParentModal(type: CategoryType = activeType) {
     setEditingCategory(null);
-    setForm({ name: '', type, parentId: '' });
+    setForm({ name: '', type, parentId: '', createDefaultSub: true });
     setFormError(null);
     setModalOpen(true);
   }
 
   function openCreateSubcategoryModal(parent: Category) {
     setEditingCategory(null);
-    setForm({ name: '', type: parent.type, parentId: parent.id });
+    setForm({ name: '', type: parent.type, parentId: parent.id, createDefaultSub: false });
     setFormError(null);
     setModalOpen(true);
   }
@@ -137,6 +139,7 @@ export function CategoriesPage() {
       name: category.name,
       type: category.type,
       parentId: category.parent_id ?? '',
+      createDefaultSub: false,
     });
     setFormError(null);
     setModalOpen(true);
@@ -214,7 +217,23 @@ export function CategoriesPage() {
             deleted_at: null,
           };
 
-      await saveLocalRecord('categories', record);
+      if (!editingCategory && !parentId && form.createDefaultSub) {
+        const subRecord: Category = {
+          id: crypto.randomUUID(),
+          user_id: user.id,
+          parent_id: record.id,
+          name: record.name,
+          type: record.type,
+          sort_order: 10,
+          is_archived: false,
+          created_at: now,
+          updated_at: now,
+          deleted_at: null,
+        };
+        await saveLocalRecordsBatch('categories', [record, subRecord]);
+      } else {
+        await saveLocalRecord('categories', record);
+      }
       setActiveType(form.type);
       setNotice({
         kind: 'info',
@@ -693,6 +712,27 @@ export function CategoriesPage() {
                 </select>
                 <p className="mt-1 text-[11px] text-slate-500">{t('categories.parentHint')}</p>
               </div>
+
+              {!editingCategory && !form.parentId && (
+                <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-xs text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={form.createDefaultSub}
+                    onChange={(e) =>
+                      setForm((prev) => ({ ...prev, createDefaultSub: e.target.checked }))
+                    }
+                    className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-900 text-emerald-500 accent-emerald-500"
+                  />
+                  <span>
+                    <span className="block font-medium text-slate-100">
+                      {t('categories.createDefaultSubLabel')}
+                    </span>
+                    <span className="mt-0.5 block text-[11px] text-slate-400">
+                      {t('categories.createDefaultSubHint')}
+                    </span>
+                  </span>
+                </label>
+              )}
 
               <div className="flex justify-end gap-2 pt-2">
                 <button

@@ -10,7 +10,7 @@ import { mergeAiResultIntoForm } from '../domain/aiQuickAdd';
 import { getAccountTypeLabel, getCategoryTypeLabel } from '../domain/currencies';
 import { formatAmount, formatDecimalForInput, formatRatePreview } from '../domain/decimal';
 import {
-  buildCategorySelectOptions,
+  buildGroupedCategoryOptions,
   calculateImplicitRate,
   computeAccountBalances,
   getGoalCategoryTypeForAccount,
@@ -24,6 +24,7 @@ import type { TranslationKey } from '../i18n';
 import { useI18n } from '../i18n/I18nContext';
 import type { ParseTransactionResponse } from '../types/ai';
 import type { CategoryType } from '../types/domain';
+import { CategoryCombobox } from './CategoryCombobox';
 import { QuickAddAiBar } from './QuickAddAiBar';
 import { useQuickAdd, type QuickAddDefaultType } from './QuickAddContext';
 
@@ -236,11 +237,16 @@ export function QuickAddTransactionModal() {
   const categoryTypeNeeded: CategoryType | null =
     type === 'transfer' ? goalCategoryType : type;
 
-  const categoryOptions = useMemo(() => {
+  const categoryGroups = useMemo(() => {
     if (!categoryTypeNeeded) return [];
     const includeArchived = editingTransaction?.category_id ? [editingTransaction.category_id] : [];
-    return buildCategorySelectOptions(categories, categoryTypeNeeded, includeArchived);
+    return buildGroupedCategoryOptions(categories, categoryTypeNeeded, includeArchived);
   }, [categories, categoryTypeNeeded, editingTransaction?.category_id]);
+
+  const categoryOptions = useMemo(
+    () => categoryGroups.flatMap((g) => g.options),
+    [categoryGroups],
+  );
 
   // Reset category if it no longer belongs to the selected type
   useEffect(() => {
@@ -663,19 +669,15 @@ export function QuickAddTransactionModal() {
                       })}
                     </span>
                   </label>
-                  <select
+                  <CategoryCombobox
                     id="qa-goal-category"
+                    groups={categoryGroups}
                     value={categoryId}
-                    onChange={(e) => setCategoryId(e.target.value)}
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
-                  >
-                    <option value="">{t('quickAdd.noGoalLink')}</option>
-                    {categoryOptions.map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setCategoryId}
+                    allowEmpty
+                    emptyLabel={t('quickAdd.noGoalLink')}
+                    placeholder={t('quickAdd.noGoalLink')}
+                  />
                 </div>
               ) : (
                 <p className="flex items-center gap-1.5 text-[11px] text-slate-400">
@@ -692,22 +694,14 @@ export function QuickAddTransactionModal() {
               <label htmlFor="qa-category" className="mb-1 block text-xs font-medium text-slate-300">
                 {t('common.category')}
               </label>
-              <select
+              <CategoryCombobox
                 id="qa-category"
                 required
+                groups={categoryGroups}
                 value={categoryId}
-                onChange={(e) => setCategoryId(e.target.value)}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
-              >
-                <option value="">
-                  {t('quickAdd.selectCategoryType', { type: getCategoryTypeLabel(type, locale).toLowerCase() })}
-                </option>
-                {categoryOptions.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+                onChange={setCategoryId}
+                placeholder={t('quickAdd.selectCategoryType', { type: getCategoryTypeLabel(type, locale).toLowerCase() })}
+              />
               {categoryOptions.length === 0 && (
                 <p className="mt-1 text-[11px] text-amber-300">
                   {t('quickAdd.noCategoriesForType', { type: getCategoryTypeLabel(type, locale).toLowerCase() })}

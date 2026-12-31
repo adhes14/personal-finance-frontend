@@ -18,6 +18,7 @@ describe('defaultCategories localization, system_key, and deduplication', () => 
 
       const keys = new Set<string>();
       for (const spec of specs) {
+        expect(spec.subcategories?.length ?? 0).toBeGreaterThan(0);
         if (spec.systemKey) keys.add(spec.systemKey);
         for (const sub of spec.subcategories ?? []) {
           if (sub.systemKey) keys.add(sub.systemKey);

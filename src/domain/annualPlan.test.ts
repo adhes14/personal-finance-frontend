@@ -97,11 +97,14 @@ describe('annualPlan domain logic', () => {
 
   it('rolls up parent categories with children without double counting', () => {
     const categories: Category[] = [
-      makeCat('inc-salary', 'Salary', 'income', null, 10),
+      makeCat('inc-salary-parent', 'Salary', 'income', null, 10),
+      makeCat('inc-salary', 'Primary Salary', 'income', 'inc-salary-parent', 10),
       makeCat('exp-home', 'Housing', 'expense', null, 10),
       makeCat('exp-rent', 'Rent', 'expense', 'exp-home', 10),
       makeCat('exp-utils', 'Utilities', 'expense', 'exp-home', 20),
-      makeCat('sav-ef', 'Emergency Fund', 'savings', null, 10),
+      makeCat('sav-ef-parent', 'Emergency Fund', 'savings', null, 10),
+      makeCat('sav-ef', 'Emergency Fund', 'savings', 'sav-ef-parent', 10),
+      makeCat('exp-empty-parent', 'Empty Group', 'expense', null, 20),
     ];
 
     const plans: AnnualPlan[] = [
@@ -152,6 +155,11 @@ describe('annualPlan domain logic', () => {
     expect(summary.annualNetCashflow).toBe(15600);
     expect(summary.byType.expense.rows[0].hasChildren).toBe(true);
     expect(summary.byType.expense.rows[0].months[0]).toBe(1200);
+    // Childless parent stays a non-editable grouper with zero total
+    expect(summary.byType.expense.rows[1].category.id).toBe('exp-empty-parent');
+    expect(summary.byType.expense.rows[1].hasChildren).toBe(true);
+    expect(summary.byType.expense.rows[1].children).toHaveLength(0);
+    expect(summary.byType.expense.rows[1].yearTotal).toBe(0);
   });
 
   it('copies plans from previous year without overwriting existing cells by default', () => {
@@ -210,9 +218,12 @@ describe('annualPlan domain logic', () => {
 
   it('projects savings balance across months and flags shortfalls', () => {
     const categories: Category[] = [
-      makeCat('inc', 'Salary', 'income', null, 10),
-      makeCat('exp', 'Expenses', 'expense', null, 10),
-      makeCat('sav', 'Savings', 'savings', null, 10),
+      makeCat('inc-parent', 'Salary', 'income', null, 10),
+      makeCat('inc', 'Salary', 'income', 'inc-parent', 10),
+      makeCat('exp-parent', 'Expenses', 'expense', null, 10),
+      makeCat('exp', 'Expenses', 'expense', 'exp-parent', 10),
+      makeCat('sav-parent', 'Savings', 'savings', null, 10),
+      makeCat('sav', 'Savings', 'savings', 'sav-parent', 10),
     ];
     const plans: AnnualPlan[] = [
       ...buildDefaultPlanBatch({ userId: 'u1', categoryId: 'inc', year: 2026, amount: '1000', existingPlans: [] }),

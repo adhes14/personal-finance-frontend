@@ -271,6 +271,9 @@ export function validateAndBuildTransaction(
           error: `Goal category for ${toAccount.type} transfers must be of type "${goalCategoryType}".`,
         };
       }
+      if (cat.parent_id === null) {
+        return { error: 'Select a subcategory rather than a parent category.' };
+      }
       resolvedCategoryId = cat.id;
     } else {
       resolvedCategoryId = null;
@@ -287,6 +290,9 @@ export function validateAndBuildTransaction(
     }
     if (cat.type !== input.type) {
       return { error: `Category must be of type "${input.type}".` };
+    }
+    if (cat.parent_id === null) {
+      return { error: 'Select a subcategory rather than a parent category.' };
     }
     resolvedCategoryId = cat.id;
   }
@@ -464,58 +470,104 @@ export function formatCategoryPath(categoryId: string | null, categories: Catego
   if (!cat) return t('common.unknownCategory');
   if (!cat.parent_id) return cat.name;
   const parent = categories.find((c) => c.id === cat.parent_id);
-  return parent ? `${parent.name} → ${cat.name}` : cat.name;
+  if (!parent) return cat.name;
+  if (parent.name.trim().toLowerCase() === cat.name.trim().toLowerCase()) {
+    return cat.name;
+  }
+  return `${parent.name} → ${cat.name}`;
 }
 
 export interface CategorySelectOption {
   id: string;
+  name: string;
+  parentId: string;
+  parentName: string;
   label: string;
   type: CategoryType;
   isSubcategory: boolean;
+  isArchived: boolean;
+}
+
+export interface CategorySelectGroup {
+  parentId: string;
+  parentName: string;
+  isArchived: boolean;
+  options: CategorySelectOption[];
 }
 
 /**
- * Produces flattened 2-level options ordered cleanly by parent sort_order then child sort_order.
+ * Groups assignable subcategories under their parent category headers,
+ * ordered by parent sort_order then child sort_order. Parent categories
+ * are pure groupers and are never returned as selectable options.
+ */
+export function buildGroupedCategoryOptions(
+  categories: Category[],
+  type: CategoryType,
+  includeArchivedIds: string[] = [],
+): CategorySelectGroup[] {
+  const includeSet = new Set(includeArchivedIds);
+  const notDeleted = categories.filter((c) => c.deleted_at === null && c.type === type);
+  const byId = new Map(notDeleted.map((c) => [c.id, c]));
+  const sortFn = (a: Category, b: Category) => {
+    if (a.sort_order !== b.sort_order) return a.sort_order - b.sort_order;
+    return a.name.localeCompare(b.name);
+  };
+
+  const archivedSuffix = ` ${t('common.archivedParen')}`;
+  const groupsByParent = new Map<string, { parent: Category; children: Category[] }>();
+
+  for (const cat of notDeleted) {
+    if (cat.parent_id === null) continue;
+    if (cat.is_archived && !includeSet.has(cat.id)) continue;
+    const parent = byId.get(cat.parent_id);
+    if (!parent) continue;
+    if (parent.is_archived && !includeSet.has(cat.id) && !includeSet.has(parent.id)) continue;
+    const existing = groupsByParent.get(parent.id);
+    if (existing) {
+      existing.children.push(cat);
+    } else {
+      groupsByParent.set(parent.id, { parent, children: [cat] });
+    }
+  }
+
+  return Array.from(groupsByParent.values())
+    .sort((a, b) => sortFn(a.parent, b.parent))
+    .map(({ parent, children }) => ({
+      parentId: parent.id,
+      parentName: parent.is_archived ? `${parent.name}${archivedSuffix}` : parent.name,
+      isArchived: parent.is_archived,
+      options: children.sort(sortFn).map((child) => {
+        const isSameName = parent.name.trim().toLowerCase() === child.name.trim().toLowerCase();
+        const childDisplay = child.is_archived ? `${child.name}${archivedSuffix}` : child.name;
+        const label = isSameName
+          ? childDisplay
+          : `${parent.name} → ${childDisplay}`;
+        return {
+          id: child.id,
+          name: child.name,
+          parentId: parent.id,
+          parentName: parent.name,
+          label,
+          type: child.type,
+          isSubcategory: true,
+          isArchived: child.is_archived,
+        };
+      }),
+    }));
+}
+
+/**
+ * Produces flattened options containing only assignable subcategories,
+ * ordered cleanly by parent sort_order then child sort_order.
  */
 export function buildCategorySelectOptions(
   categories: Category[],
   type: CategoryType,
   includeArchivedIds: string[] = [],
 ): CategorySelectOption[] {
-  const includeSet = new Set(includeArchivedIds);
-  const filtered = categories.filter(
-    (c) => c.deleted_at === null && c.type === type && (!c.is_archived || includeSet.has(c.id)),
+  return buildGroupedCategoryOptions(categories, type, includeArchivedIds).flatMap(
+    (group) => group.options,
   );
-  const sortFn = (a: Category, b: Category) => {
-    if (a.sort_order !== b.sort_order) return a.sort_order - b.sort_order;
-    return a.name.localeCompare(b.name);
-  };
-
-  const parentIds = new Set(filtered.filter((c) => c.parent_id === null).map((c) => c.id));
-  const roots = filtered
-    .filter((c) => c.parent_id === null || !parentIds.has(c.parent_id))
-    .sort(sortFn);
-
-  const archivedSuffix = ` ${t('common.archivedParen')}`;
-  const options: CategorySelectOption[] = [];
-  for (const root of roots) {
-    options.push({
-      id: root.id,
-      label: root.is_archived ? `${root.name}${archivedSuffix}` : root.name,
-      type: root.type,
-      isSubcategory: false,
-    });
-    const children = filtered.filter((c) => c.parent_id === root.id).sort(sortFn);
-    for (const child of children) {
-      options.push({
-        id: child.id,
-        label: `${root.name} → ${child.name}${child.is_archived ? archivedSuffix : ''}`,
-        type: child.type,
-        isSubcategory: true,
-      });
-    }
-  }
-  return options;
 }
 
 export type TransactionGroupBy = 'day' | 'week' | 'category' | 'account' | 'none';

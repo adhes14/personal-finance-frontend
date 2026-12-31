@@ -32,7 +32,7 @@ import {
   getConfirmedTemplatesForMonth,
 } from '../domain/recurring';
 import {
-  buildCategorySelectOptions,
+  buildGroupedCategoryOptions,
   formatCategoryPath,
   getCurrentYearMonth,
   getGoalCategoryTypeForAccount,
@@ -41,6 +41,7 @@ import {
 import type { TranslationKey } from '../i18n';
 import { useI18n } from '../i18n/I18nContext';
 import type { CategoryType, RecurringTemplate, RecurringType } from '../types/domain';
+import { CategoryCombobox } from '../components/CategoryCombobox';
 
 interface DraftOverride {
   selected: boolean;
@@ -283,10 +284,10 @@ export function RecurringPage() {
   const formCategoryTypeNeeded: CategoryType | null =
     form.type === 'transfer' ? formGoalType : form.type;
 
-  const formCategoryOptions = useMemo(() => {
+  const formCategoryGroups = useMemo(() => {
     if (!formCategoryTypeNeeded) return [];
     const includeArchived = editingTemplate?.category_id ? [editingTemplate.category_id] : [];
-    return buildCategorySelectOptions(categories, formCategoryTypeNeeded, includeArchived);
+    return buildGroupedCategoryOptions(categories, formCategoryTypeNeeded, includeArchived);
   }, [categories, formCategoryTypeNeeded, editingTemplate?.category_id, locale]);
 
   async function handleSaveTemplate(e: FormEvent) {
@@ -861,24 +862,20 @@ export function RecurringPage() {
                     })
                   : t('common.category')}
               </label>
-              <select
+              <CategoryCombobox
                 id="tpl-cat"
                 required={form.type !== 'transfer'}
+                allowEmpty={form.type === 'transfer'}
+                emptyLabel={t('recurring.noGoalLink')}
+                groups={formCategoryGroups}
                 value={form.categoryId}
-                onChange={(e) => setForm((p) => ({ ...p, categoryId: e.target.value }))}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
-              >
-                <option value="">
-                  {form.type === 'transfer'
+                onChange={(val) => setForm((p) => ({ ...p, categoryId: val }))}
+                placeholder={
+                  form.type === 'transfer'
                     ? t('recurring.noGoalLink')
-                    : t('recurring.selectCategory')}
-                </option>
-                {formCategoryOptions.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+                    : t('recurring.selectCategory')
+                }
+              />
             </div>
           )}
 
