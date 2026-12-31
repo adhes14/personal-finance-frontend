@@ -7,6 +7,7 @@ export interface AdminDashboardKPIs {
   active_users: number;
   inactive_users: number;
   admin_users: number;
+  ai_enabled_users?: number;
   pending_password_change: number;
   pending_access_requests: number;
   active_last_7_days: number;
@@ -24,6 +25,7 @@ export interface AdminDashboardData {
   monthly_growth: MonthlyGrowthPoint[];
   recent_activity: UserProfile[];
   smtp_configured: boolean;
+  ai_configured?: boolean;
 }
 
 export interface AccessRequestItem {
@@ -62,4 +64,5 @@ export interface UpdateAdminUserInput {
   full_name?: string;
   role?: UserRole;
   is_active?: boolean;
+  ai_enabled?: boolean;
 }
