@@ -324,6 +324,51 @@ export function CurrenciesPage() {
     Number.isFinite(previewRateNum) &&
     previewRateNum > 0;
 
+  const draftBasePreview = useMemo(() => {
+    if (!hasValidPreview) return null;
+    const baseUpper = currentBase.trim().toUpperCase();
+    if (fromUnit === baseUpper || toUnit === baseUpper) return null;
+
+    const draftEffectiveISO = effectiveDate
+      ? new Date(`${effectiveDate}T12:00:00.000Z`).toISOString()
+      : new Date().toISOString();
+    const draftRecord: ExchangeRate = {
+      id: editingRate?.id ?? '__draft__',
+      user_id: user?.id ?? '',
+      from_unit: fromUnit,
+      to_unit: toUnit,
+      rate: String(previewRateNum),
+      effective_date: draftEffectiveISO,
+      created_at: editingRate?.created_at ?? draftEffectiveISO,
+      updated_at: new Date().toISOString(),
+      deleted_at: null,
+    };
+    const simulatedRates = [
+      ...exchangeRates.filter((r) => !editingRate || r.id !== editingRate.id),
+      draftRecord,
+    ];
+
+    const fromRes = resolveExchangeRate(fromUnit, baseUpper, simulatedRates);
+    if (fromRes.source === 'indirect' && fromRes.rate !== null && fromRes.path && fromRes.path.length > 2) {
+      return {
+        unit: fromUnit,
+        rate: fromRes.rate,
+        via: fromRes.path.slice(1, -1).join(' → '),
+      };
+    }
+
+    const toRes = resolveExchangeRate(toUnit, baseUpper, simulatedRates);
+    if (toRes.source === 'indirect' && toRes.rate !== null && toRes.path && toRes.path.length > 2) {
+      return {
+        unit: toUnit,
+        rate: toRes.rate,
+        via: toRes.path.slice(1, -1).join(' → '),
+      };
+    }
+
+    return null;
+  }, [hasValidPreview, currentBase, fromUnit, toUnit, effectiveDate, previewRateNum, editingRate, user?.id, exchangeRates]);
+
   return (
     <AppLayout>
       <div className="space-y-6">
@@ -444,7 +489,15 @@ export function CurrenciesPage() {
                         <CheckCircle2 className="h-3 w-3 shrink-0" />
                         <span>
                           1 {unit} = {formatRatePreview(resolution.rate)} {currentBase}
-                          {resolution.source === 'inverse' ? t('currencies.inverseSuffix') : ''}
+                          {resolution.source === 'inverse'
+                            ? t('currencies.inverseSuffix')
+                            : resolution.source === 'indirect' &&
+                                resolution.path &&
+                                resolution.path.length > 2
+                              ? t('currencies.indirectSuffix', {
+                                  path: resolution.path.slice(1, -1).join(' → '),
+                                })
+                              : ''}
                         </span>
                       </p>
                     ) : (
@@ -664,6 +717,16 @@ export function CurrenciesPage() {
                   <p className="mt-0.5 font-mono text-[11px] text-slate-500">
                     1 {toUnit} = {formatRatePreview(1 / previewRateNum)} {fromUnit}
                   </p>
+                  {draftBasePreview && (
+                    <p className="mt-1.5 border-t border-slate-800/80 pt-1.5 font-mono text-[11px] text-emerald-300">
+                      {t('currencies.alsoResolves', {
+                        from: draftBasePreview.unit,
+                        rate: formatRatePreview(draftBasePreview.rate),
+                        base: currentBase.toUpperCase(),
+                        path: draftBasePreview.via,
+                      })}
+                    </p>
+                  )}
                 </div>
               )}
 

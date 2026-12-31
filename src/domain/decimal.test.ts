@@ -84,19 +84,131 @@ describe('decimal utilities', () => {
       makeRate('BTC', 'USD', '95000', '2026-01-10T00:00:00Z'),
     ];
 
-    expect(resolveExchangeRate('USD', 'usd', rates)).toEqual({ rate: 1, source: 'identity' });
+    expect(resolveExchangeRate('USD', 'usd', rates)).toEqual({
+      rate: 1,
+      source: 'identity',
+      path: ['USD'],
+    });
 
     const direct = resolveExchangeRate('USD', 'BOB', rates);
     expect(direct.source).toBe('direct');
     expect(direct.rate).toBeCloseTo(6.96, 6);
+    expect(direct.path).toEqual(['USD', 'BOB']);
 
     const inverse = resolveExchangeRate('BOB', 'USD', rates);
     expect(inverse.source).toBe('inverse');
     expect(inverse.rate).toBeCloseTo(1 / 6.96, 8);
+    expect(inverse.path).toEqual(['BOB', 'USD']);
 
     const missing = resolveExchangeRate('EUR', 'USD', rates);
     expect(missing.source).toBe('missing');
     expect(missing.rate).toBeNull();
+  });
+
+  it('resolves indirect 2-hop rates (e.g. ADA -> USD -> BOB) and converts to base currency', () => {
+    const rates: ExchangeRate[] = [
+      makeRate('BOB', 'USD', String(1 / 6.96), '2026-01-01T00:00:00Z'),
+      makeRate('ADA', 'USD', '0.75', '2026-01-10T00:00:00Z'),
+    ];
+
+    const resolved = resolveExchangeRate('ADA', 'BOB', rates);
+    expect(resolved.source).toBe('indirect');
+    expect(resolved.path).toEqual(['ADA', 'USD', 'BOB']);
+    expect(resolved.rate).toBeCloseTo(0.75 * 6.96, 6);
+    expect(resolved.records).toHaveLength(2);
+
+    const conv = convertToBaseCurrency('100', 'ADA', 'BOB', rates);
+    expect(conv.missingRate).toBe(false);
+    expect(conv.source).toBe('indirect');
+    expect(conv.converted).toBeCloseTo(522, 4);
+  });
+
+  it('resolves 3-hop chains and respects maxHops limit', () => {
+    const rates: ExchangeRate[] = [
+      makeRate('XYZ', 'USDT', '2', '2026-01-01T00:00:00Z'),
+      makeRate('USDT', 'USD', '1', '2026-01-01T00:00:00Z'),
+      makeRate('USD', 'BOB', '6.96', '2026-01-01T00:00:00Z'),
+      makeRate('ABC', 'XYZ', '3', '2026-01-01T00:00:00Z'),
+      makeRate('DEF', 'ABC', '4', '2026-01-01T00:00:00Z'),
+    ];
+
+    const threeHop = resolveExchangeRate('XYZ', 'BOB', rates);
+    expect(threeHop.source).toBe('indirect');
+    expect(threeHop.path).toEqual(['XYZ', 'USDT', 'USD', 'BOB']);
+    expect(threeHop.rate).toBeCloseTo(13.92, 6);
+
+    const fourHop = resolveExchangeRate('ABC', 'BOB', rates);
+    expect(fourHop.source).toBe('indirect');
+    expect(fourHop.path).toEqual(['ABC', 'XYZ', 'USDT', 'USD', 'BOB']);
+    expect(fourHop.rate).toBeCloseTo(41.76, 6);
+
+    const fiveHop = resolveExchangeRate('DEF', 'BOB', rates);
+    expect(fiveHop.source).toBe('missing');
+    expect(fiveHop.rate).toBeNull();
+
+    const customMax = resolveExchangeRate('XYZ', 'BOB', rates, { maxHops: 2 });
+    expect(customMax.source).toBe('missing');
+  });
+
+  it('prefers direct/inverse rates over newer indirect paths and shortest paths over longer ones', () => {
+    const rates: ExchangeRate[] = [
+      makeRate('ADA', 'BOB', '5.50', '2025-01-01T00:00:00Z'),
+      makeRate('ADA', 'USD', '0.75', '2026-06-01T00:00:00Z'),
+      makeRate('USD', 'BOB', '6.96', '2026-06-01T00:00:00Z'),
+      makeRate('SOL', 'USDC', '150', '2026-06-01T00:00:00Z'),
+      makeRate('USDC', 'USD', '1', '2026-06-01T00:00:00Z'),
+      makeRate('SOL', 'EUR', '140', '2026-06-01T00:00:00Z'),
+      makeRate('EUR', 'BOB', '7.50', '2026-06-01T00:00:00Z'),
+    ];
+
+    const directWins = resolveExchangeRate('ADA', 'BOB', rates);
+    expect(directWins.source).toBe('direct');
+    expect(directWins.rate).toBeCloseTo(5.5, 6);
+
+    const shortestWins = resolveExchangeRate('SOL', 'BOB', rates);
+    expect(shortestWins.source).toBe('indirect');
+    expect(shortestWins.path).toEqual(['SOL', 'EUR', 'BOB']);
+    expect(shortestWins.rate).toBeCloseTo(140 * 7.5, 6);
+  });
+
+  it('tie-breaks equal-length paths by freshest oldest leg then fewest inversions', () => {
+    const byFreshness: ExchangeRate[] = [
+      makeRate('ADA', 'USD', '0.75', '2026-05-01T00:00:00Z'),
+      makeRate('USD', 'BOB', '6.96', '2026-01-01T00:00:00Z'), // oldest leg: Jan
+      makeRate('ADA', 'EUR', '0.70', '2026-03-01T00:00:00Z'),
+      makeRate('EUR', 'BOB', '7.60', '2026-03-01T00:00:00Z'), // oldest leg: Mar (fresher!)
+    ];
+
+    const freshWinner = resolveExchangeRate('ADA', 'BOB', byFreshness);
+    expect(freshWinner.source).toBe('indirect');
+    expect(freshWinner.path).toEqual(['ADA', 'EUR', 'BOB']);
+    expect(freshWinner.rate).toBeCloseTo(0.7 * 7.6, 6);
+
+    const byInversions: ExchangeRate[] = [
+      makeRate('ADA', 'USD', '0.75', '2026-03-01T00:00:00Z'),
+      makeRate('BOB', 'USD', String(1 / 6.96), '2026-03-01T00:00:00Z'), // 1 inversion
+      makeRate('ADA', 'EUR', '0.70', '2026-03-01T00:00:00Z'),
+      makeRate('EUR', 'BOB', '7.60', '2026-03-01T00:00:00Z'), // 0 inversions
+    ];
+
+    const invWinner = resolveExchangeRate('ADA', 'BOB', byInversions);
+    expect(invWinner.source).toBe('indirect');
+    expect(invWinner.path).toEqual(['ADA', 'EUR', 'BOB']);
+  });
+
+  it('handles cycles, deleted records, and non-positive rates safely without infinite loops', () => {
+    const rates: ExchangeRate[] = [
+      makeRate('AAA', 'BBB', '2', '2026-01-01T00:00:00Z'),
+      makeRate('BBB', 'CCC', '3', '2026-01-01T00:00:00Z'),
+      makeRate('CCC', 'AAA', String(1 / 6), '2026-01-01T00:00:00Z'),
+      makeRate('CCC', 'ZZZ', '10', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z'),
+      makeRate('BBB', 'ZZZ', '0', '2026-01-01T00:00:00Z'),
+      makeRate('ZZZ', 'BOB', '6.96', '2026-01-01T00:00:00Z'),
+    ];
+
+    const res = resolveExchangeRate('AAA', 'BOB', rates);
+    expect(res.source).toBe('missing');
+    expect(res.rate).toBeNull();
   });
 
   it('converts amounts to base currency and flags missing rates', () => {

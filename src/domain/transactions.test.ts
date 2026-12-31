@@ -7,6 +7,7 @@ import {
   getTransactionBaseAmount,
   getTransactionWeekRange,
   groupTransactions,
+  resolveFrozenRateForTransaction,
   validateAndBuildTransaction,
 } from './transactions';
 
@@ -489,6 +490,47 @@ describe('transaction recency sorting and grouping', () => {
     const flat = groupTransactions(txs, 'none', ctx);
     expect(flat).toHaveLength(1);
     expect(flat[0].items.map((t) => t.id)).toEqual(['t1', 't2', 't3', 't5', 't4']);
+  });
+
+  it('resolves and freezes indirect exchange rates (ADA -> USD -> BOB) on transactions', () => {
+    const adaSavings = makeAccount('acc-ada', 'ADA Staking', 'savings', 'ADA', 6, '100.000000');
+    const indirectRates: ExchangeRate[] = [
+      makeRate('USD', 'BOB', '6.96'),
+      makeRate('ADA', 'USD', '0.75'),
+    ];
+
+    const frozen = resolveFrozenRateForTransaction({
+      type: 'expense',
+      fromAccount: adaSavings,
+      amount: '10',
+      baseCurrency: 'BOB',
+      exchangeRates: indirectRates,
+    });
+
+    expect(frozen.source).toBe('indirect');
+    expect(frozen.path).toEqual(['ADA', 'USD', 'BOB']);
+    expect(frozen.rate).toBe('5.22000000');
+
+    const built = validateAndBuildTransaction(
+      {
+        userId: 'u1',
+        type: 'expense',
+        accountId: adaSavings.id,
+        categoryId: catFood.id,
+        amount: '10',
+        transactionDate: '2026-03-15',
+        note: 'Fee',
+      },
+      {
+        accounts: [bankBob, adaSavings],
+        categories: [catFood],
+        exchangeRates: indirectRates,
+        baseCurrency: 'BOB',
+      },
+    );
+
+    expect(built.error).toBeUndefined();
+    expect(built.record?.frozen_exchange_rate).toBe('5.22000000');
   });
 });
 
