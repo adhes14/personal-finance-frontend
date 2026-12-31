@@ -25,6 +25,7 @@ import {
 import { CATEGORY_TYPES_ORDERED, getCategoryTypeLabel } from '../domain/currencies';
 import { seedStarterCategoriesLocally } from '../domain/defaultCategories';
 import { useI18n } from '../i18n/I18nContext';
+import { useSync } from '../sync/SyncContext';
 import type { Category, CategoryType } from '../types/domain';
 
 interface CategoryFormState {
@@ -36,6 +37,7 @@ interface CategoryFormState {
 export function CategoriesPage() {
   const { user } = useAuth();
   const { t, locale } = useI18n();
+  const { status: syncStatus, lastSyncedAt, isOnline } = useSync();
   const confirm = useConfirm();
 
   const [activeType, setActiveType] = useState<CategoryType>('expense');
@@ -146,11 +148,16 @@ export function CategoriesPage() {
     setFormError(null);
   }
 
+  const awaitingInitialSync =
+    allCategories.length === 0 &&
+    lastSyncedAt === null &&
+    (syncStatus === 'syncing' || (isOnline && syncStatus !== 'error'));
+
   async function handleSeedStarter() {
-    if (!user) return;
+    if (!user || awaitingInitialSync) return;
     setSeeding(true);
     try {
-      const created = await seedStarterCategoriesLocally(user.id);
+      const created = await seedStarterCategoriesLocally(user.id, db, locale);
       setNotice({
         kind: 'info',
         text: t('categories.noticeSeeded', { count: created.length }),
@@ -279,7 +286,7 @@ export function CategoriesPage() {
             <p className="mt-1 text-sm text-slate-400">{t('categories.subtitle')}</p>
           </div>
           <div className="flex items-center gap-2">
-            {allCategories.length === 0 && (
+            {allCategories.length === 0 && !awaitingInitialSync && (
               <button
                 type="button"
                 onClick={() => void handleSeedStarter()}
@@ -353,30 +360,40 @@ export function CategoriesPage() {
         </div>
 
         {allCategories.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 px-6 py-12 text-center">
-            <FolderTree className="mx-auto h-8 w-8 text-slate-600" />
-            <h3 className="mt-3 text-sm font-semibold text-slate-200">{t('categories.emptyTitle')}</h3>
-            <p className="mt-1 text-xs text-slate-400">{t('categories.emptySubtitle')}</p>
-            <div className="mt-4 flex flex-wrap justify-center gap-2">
-              <button
-                type="button"
-                onClick={() => void handleSeedStarter()}
-                disabled={seeding}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                {seeding ? t('common.loading') : t('categories.loadStarter')}
-              </button>
-              <button
-                type="button"
-                onClick={() => openCreateParentModal(activeType)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                {t('categories.createManually')}
-              </button>
+          awaitingInitialSync ? (
+            <div className="rounded-2xl border border-dashed border-emerald-500/30 bg-emerald-500/5 px-6 py-12 text-center">
+              <span className="mx-auto block h-6 w-6 animate-spin rounded-full border-2 border-emerald-400 border-t-transparent" />
+              <h3 className="mt-3 text-sm font-semibold text-slate-200">
+                {t('categories.syncingInitialTitle')}
+              </h3>
+              <p className="mt-1 text-xs text-slate-400">{t('categories.syncingInitialSubtitle')}</p>
             </div>
-          </div>
+          ) : (
+            <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 px-6 py-12 text-center">
+              <FolderTree className="mx-auto h-8 w-8 text-slate-600" />
+              <h3 className="mt-3 text-sm font-semibold text-slate-200">{t('categories.emptyTitle')}</h3>
+              <p className="mt-1 text-xs text-slate-400">{t('categories.emptySubtitle')}</p>
+              <div className="mt-4 flex flex-wrap justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleSeedStarter()}
+                  disabled={seeding}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  {seeding ? t('common.loading') : t('categories.loadStarter')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openCreateParentModal(activeType)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {t('categories.createManually')}
+                </button>
+              </div>
+            </div>
+          )
         ) : tree.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 px-6 py-10 text-center">
             <p className="text-sm font-medium text-slate-300">

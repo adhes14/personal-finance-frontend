@@ -33,6 +33,7 @@ export interface AccessRequestItem {
   email: string;
   full_name: string;
   base_currency: string;
+  locale?: string;
   note: string;
   status: AccessRequestStatus;
   reviewed_by?: string | null;
@@ -56,6 +57,7 @@ export interface CreateAdminUserInput {
   email: string;
   full_name: string;
   base_currency: string;
+  locale?: string;
   role: UserRole;
   temporary_password?: string;
 }

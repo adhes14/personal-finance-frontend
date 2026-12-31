@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { AlertTriangle, ArrowLeftRight, Info, X } from 'lucide-react';
 import { getErrorMessage } from '../api/errors';
@@ -53,6 +54,7 @@ const TYPE_OPTIONS: Array<{
 export function QuickAddTransactionModal() {
   const { user, aiConfigured } = useAuth();
   const { t, locale } = useI18n();
+  const navigate = useNavigate();
   const baseCurrency = user?.base_currency ?? 'USD';
   const { isOpen, defaultType, editingTransaction, defaultDate, defaultAccountId, close } =
     useQuickAdd();
@@ -377,13 +379,25 @@ export function QuickAddTransactionModal() {
       {activeAccounts.length === 0 ? (
         <div className="space-y-4 p-5 text-center">
           <p className="text-sm text-slate-300">{t('quickAdd.noAccounts')}</p>
-          <button
-            type="button"
-            onClick={close}
-            className="rounded-lg bg-slate-800 px-4 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700"
-          >
-            {t('common.close')}
-          </button>
+          <div className="flex flex-wrap justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                close();
+                navigate('/accounts');
+              }}
+              className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400"
+            >
+              {t('quickAdd.goToAccounts')}
+            </button>
+            <button
+              type="button"
+              onClick={close}
+              className="rounded-lg bg-slate-800 px-4 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700"
+            >
+              {t('common.close')}
+            </button>
+          </div>
         </div>
       ) : (
         <form onSubmit={handleSubmit} className="space-y-4 p-5">

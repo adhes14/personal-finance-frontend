@@ -4,8 +4,10 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import {
   AlertTriangle,
   ArrowRight,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Circle,
   Database,
   Download,
   Landmark,
@@ -13,11 +15,13 @@ import {
   ShieldCheck,
   Wifi,
   WifiOff,
+  X,
 } from 'lucide-react';
 import { getErrorMessage } from '../api/errors';
 import { useAuth } from '../auth/AuthContext';
 import { AnnualEvolutionChart } from '../components/AnnualEvolutionChart';
 import { AppLayout } from '../components/AppLayout';
+import { useQuickAdd } from '../components/QuickAddContext';
 import { db } from '../db/database';
 import { getMonthLabelsFull } from '../domain/annualPlan';
 import { getAccountTypeLabel } from '../domain/currencies';
@@ -29,6 +33,11 @@ import {
 } from '../domain/dashboard';
 import { formatAmount } from '../domain/decimal';
 import { exportWorkspaceToJsonFile } from '../domain/exportJson';
+import {
+  computeOnboardingChecklist,
+  readOnboardingPrefs,
+  writeOnboardingPrefs,
+} from '../domain/onboarding';
 import { getCurrentYearMonth } from '../domain/transactions';
 import type { TranslationKey } from '../i18n';
 import { useI18n } from '../i18n/I18nContext';
@@ -146,6 +155,7 @@ export function WorkspaceHomePage() {
   const { user } = useAuth();
   const { isOnline, lastSyncedAt, pendingCount, lastError } = useSync();
   const { t, locale, intlLocale } = useI18n();
+  const { openCreate: openQuickAdd } = useQuickAdd();
   const baseCurrency = user?.base_currency ?? 'USD';
 
   const currentYM = useMemo(() => getCurrentYearMonth(), []);
@@ -156,6 +166,7 @@ export function WorkspaceHomePage() {
   const [expandedParents, setExpandedParents] = useState<Record<string, boolean>>({});
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [onboardingPrefs, setOnboardingPrefs] = useState(() => readOnboardingPrefs(user?.id));
 
   const monthLabelsFull = useMemo(() => getMonthLabelsFull(locale), [locale]);
 
@@ -256,6 +267,40 @@ export function WorkspaceHomePage() {
     } finally {
       setExporting(false);
     }
+  }
+
+  const onboarding = useMemo(
+    () =>
+      computeOnboardingChecklist({
+        baseCurrencyConfirmed: onboardingPrefs.baseCurrencyConfirmed,
+        accounts,
+        annualPlans,
+        transactions,
+        reconciliationCheckpoints,
+        year: currentYM.year,
+      }),
+    [
+      onboardingPrefs.baseCurrencyConfirmed,
+      accounts,
+      annualPlans,
+      transactions,
+      reconciliationCheckpoints,
+      currentYM.year,
+    ],
+  );
+
+  function handleConfirmBaseCurrency() {
+    if (!user) return;
+    const next = { ...onboardingPrefs, baseCurrencyConfirmed: true };
+    setOnboardingPrefs(next);
+    writeOnboardingPrefs(user.id, next);
+  }
+
+  function handleDismissOnboarding() {
+    if (!user) return;
+    const next = { ...onboardingPrefs, dismissed: true };
+    setOnboardingPrefs(next);
+    writeOnboardingPrefs(user.id, next);
   }
 
   const activeExecution = metrics.executionByType[activeTab];
@@ -360,6 +405,148 @@ export function WorkspaceHomePage() {
           >
             {exportStatus}
           </div>
+        )}
+
+        {user && !onboardingPrefs.dismissed && !onboarding.allCompleted && (
+          <section
+            aria-label={t('onboarding.aria')}
+            className="rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-emerald-500/10 via-slate-900/80 to-slate-900/70 p-5"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm font-semibold text-slate-100">{t('onboarding.title')}</h3>
+                  <span className="rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-medium text-emerald-300">
+                    {t('onboarding.progress', {
+                      done: onboarding.completedCount,
+                      total: onboarding.totalCount,
+                    })}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-slate-400">{t('onboarding.subtitle')}</p>
+              </div>
+              <button
+                type="button"
+                onClick={handleDismissOnboarding}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900/80 px-2.5 py-1 text-[11px] font-medium text-slate-400 transition hover:text-slate-200"
+              >
+                <X className="h-3 w-3" />
+                {t('onboarding.dismiss')}
+              </button>
+            </div>
+
+            <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-slate-800">
+              <div
+                className="h-full rounded-full bg-emerald-400 transition-all duration-300"
+                style={{
+                  width: `${Math.round((onboarding.completedCount / onboarding.totalCount) * 100)}%`,
+                }}
+              />
+            </div>
+
+            <ul className="mt-4 grid gap-2.5 sm:grid-cols-2">
+              {onboarding.steps.map((step) => {
+                const isDone = step.completed;
+                return (
+                  <li
+                    key={step.id}
+                    className={`flex items-start justify-between gap-3 rounded-xl border p-3 transition ${
+                      isDone
+                        ? 'border-emerald-500/20 bg-emerald-500/5 opacity-80'
+                        : 'border-slate-800 bg-slate-950/70'
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-start gap-2.5">
+                      {isDone ? (
+                        <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                      ) : (
+                        <Circle className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" />
+                      )}
+                      <div className="min-w-0">
+                        <p
+                          className={`text-xs font-semibold ${
+                            isDone ? 'text-emerald-200 line-through decoration-emerald-500/40' : 'text-slate-100'
+                          }`}
+                        >
+                          {step.id === 'currency'
+                            ? t('onboarding.stepCurrencyTitle', { base: baseCurrency })
+                            : step.id === 'accounts'
+                              ? t('onboarding.stepAccountsTitle')
+                              : step.id === 'planning'
+                                ? t('onboarding.stepPlanningTitle')
+                                : t('onboarding.stepFirstRecordTitle')}
+                        </p>
+                        <p className="mt-0.5 text-[11px] leading-snug text-slate-400">
+                          {step.id === 'currency'
+                            ? t('onboarding.stepCurrencyDesc')
+                            : step.id === 'accounts'
+                              ? t('onboarding.stepAccountsDesc')
+                              : step.id === 'planning'
+                                ? t('onboarding.stepPlanningDesc')
+                                : t('onboarding.stepFirstRecordDesc')}
+                        </p>
+                      </div>
+                    </div>
+
+                    {!isDone && (
+                      <div className="shrink-0">
+                        {step.id === 'currency' ? (
+                          <div className="flex flex-col items-end gap-1">
+                            <button
+                              type="button"
+                              onClick={handleConfirmBaseCurrency}
+                              className="rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 transition hover:bg-emerald-400"
+                            >
+                              {t('onboarding.confirmCurrency', { base: baseCurrency })}
+                            </button>
+                            <Link
+                              to="/currencies"
+                              className="text-[10px] text-slate-400 underline hover:text-emerald-300"
+                            >
+                              {t('onboarding.changeCurrency')}
+                            </Link>
+                          </div>
+                        ) : step.id === 'accounts' ? (
+                          <Link
+                            to="/accounts"
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 transition hover:bg-emerald-400"
+                          >
+                            {t('onboarding.openAccounts')}
+                          </Link>
+                        ) : step.id === 'planning' ? (
+                          <Link
+                            to="/planning"
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 transition hover:bg-emerald-500/20"
+                          >
+                            {t('onboarding.openPlanning')}
+                          </Link>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => openQuickAdd({ defaultType: 'expense' })}
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 transition hover:bg-emerald-500/20"
+                          >
+                            {t('onboarding.addFirstTx')}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+
+            <p className="mt-3 text-[11px] text-slate-400">
+              {t('onboarding.categoriesHintPrefix')}{' '}
+              <Link to="/categories" className="font-medium text-emerald-400 underline hover:text-emerald-300">
+                {t('nav.categories')}
+              </Link>{' '}
+              ·{' '}
+              <Link to="/reconcile" className="font-medium text-emerald-400 underline hover:text-emerald-300">
+                {t('nav.reconcile')}
+              </Link>
+            </p>
+          </section>
         )}
 
         {kpis.missingRateUnits.length > 0 && (

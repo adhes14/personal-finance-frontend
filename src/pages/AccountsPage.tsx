@@ -15,7 +15,7 @@ import { useAuth } from '../auth/AuthContext';
 import { AppLayout } from '../components/AppLayout';
 import { useConfirm } from '../components/ConfirmDialogContext';
 import { db } from '../db/database';
-import { saveLocalRecord } from '../db/mutations';
+import { saveLocalRecord, saveLocalRecordsMultiTable } from '../db/mutations';
 import { deleteOrArchiveAccount } from '../domain/categoryRules';
 import {
   ACCOUNT_TYPE_META,
@@ -37,7 +37,7 @@ import {
 import { computeReservedSavingsByAccount } from '../domain/monthlyClose';
 import { computeAccountBalances } from '../domain/transactions';
 import { useI18n } from '../i18n/I18nContext';
-import type { Account, AccountType } from '../types/domain';
+import type { Account, AccountType, ReconciliationCheckpoint } from '../types/domain';
 
 type TypeFilter = 'all' | AccountType;
 
@@ -48,6 +48,7 @@ interface AccountFormState {
   customUnit: string;
   precision: number;
   initialBalance: string;
+  confirmInitialBalance: boolean;
 }
 
 const CUSTOM_UNIT_OPTION = '__CUSTOM__';
@@ -61,6 +62,7 @@ function makeDefaultForm(baseCurrency: string): AccountFormState {
     customUnit: isPreset ? '' : baseCurrency.toUpperCase(),
     precision: getDefaultPrecisionForUnit(baseCurrency),
     initialBalance: '0.00',
+    confirmInitialBalance: true,
   };
 }
 
@@ -173,6 +175,7 @@ export function AccountsPage() {
       customUnit: isPreset ? '' : unitUpper,
       precision: clampPrecision(account.precision),
       initialBalance: formatDecimalForInput(account.initial_balance, account.precision),
+      confirmInitialBalance: false,
     });
     setFormError(null);
     setModalOpen(true);
@@ -257,7 +260,29 @@ export function AccountsPage() {
             deleted_at: null,
           };
 
-      await saveLocalRecord('accounts', record);
+      if (!editingAccount && form.confirmInitialBalance) {
+        const zeroDiff = (0).toFixed(precision);
+        const checkpoint: ReconciliationCheckpoint = {
+          id: crypto.randomUUID(),
+          user_id: user.id,
+          account_id: record.id,
+          reconciled_at: now,
+          system_balance: normalizedBalance,
+          actual_balance: normalizedBalance,
+          difference: zeroDiff,
+          adjustment_transaction_id: null,
+          note: t('reconcile.quickConfirmNote'),
+          created_at: now,
+          updated_at: now,
+          deleted_at: null,
+        };
+        await saveLocalRecordsMultiTable([
+          { table: 'accounts', record },
+          { table: 'reconciliationCheckpoints', record: checkpoint },
+        ]);
+      } else {
+        await saveLocalRecord('accounts', record);
+      }
       setNotice({
         kind: 'info',
         text: t(editingAccount ? 'accounts.noticeUpdated' : 'accounts.noticeCreated', { name }),
@@ -766,6 +791,27 @@ export function AccountsPage() {
                       })}
                 </p>
               </div>
+
+              {!editingAccount && (
+                <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-xs text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={form.confirmInitialBalance}
+                    onChange={(e) =>
+                      setForm((prev) => ({ ...prev, confirmInitialBalance: e.target.checked }))
+                    }
+                    className="mt-0.5 rounded border-slate-700 bg-slate-900 accent-emerald-500"
+                  />
+                  <span>
+                    <span className="font-medium text-slate-100">
+                      {t('accounts.confirmInitialBalanceLabel')}
+                    </span>
+                    <span className="mt-0.5 block text-[11px] text-slate-400">
+                      {t('accounts.confirmInitialBalanceHint')}
+                    </span>
+                  </span>
+                </label>
+              )}
 
               <div className="flex justify-end gap-2 pt-2">
                 <button

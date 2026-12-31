@@ -206,6 +206,42 @@ export function ReconcilePage() {
     setError(null);
   }
 
+  async function handleQuickConfirmBalance(account: Account) {
+    if (!user) return;
+    const sysBal = liveBalances.get(account.id) ?? Number(account.initial_balance);
+    const normalizedBal = normalizeDecimalString(String(sysBal), account.precision);
+    const result = buildReconciliationRecords({
+      userId: user.id,
+      account,
+      systemBalance: sysBal,
+      actualBalanceInput: normalizedBal,
+      generateAutoAdjustment: false,
+      note: t('reconcile.quickConfirmNote'),
+      baseCurrency,
+      exchangeRates,
+    });
+    if (result.error || !result.checkpoint) {
+      setFeedback(result.error ?? t('reconcile.quickConfirmFailed'));
+      return;
+    }
+    setSaving(true);
+    try {
+      await saveLocalRecordsMultiTable([
+        { table: 'reconciliationCheckpoints', record: result.checkpoint },
+      ]);
+      setFeedback(
+        t('reconcile.quickConfirmSuccess', {
+          name: account.name,
+          balance: formatAmount(sysBal, account.precision, account.currency_unit),
+        }),
+      );
+    } catch (err) {
+      setFeedback(getErrorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
   const parsedActual = useMemo(() => {
     if (!selectedAccount || !actualInput.trim()) return null;
     const cleaned = actualInput.trim().replace(/,/g, '');
@@ -479,14 +515,28 @@ export function ReconcilePage() {
                           </div>
                         </td>
                         <td className="px-4 py-3 text-right">
-                          <button
-                            type="button"
-                            onClick={() => openReconcileModal(acc)}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/20"
-                          >
-                            <Scale className="h-3.5 w-3.5" />
-                            {t('dashboard.reconcileBtn')}
-                          </button>
+                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                            {health.status === 'never' && (
+                              <button
+                                type="button"
+                                disabled={saving}
+                                onClick={() => void handleQuickConfirmBalance(acc)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-emerald-500/40 hover:text-emerald-300 disabled:opacity-50"
+                                title={t('reconcile.quickConfirmTitle')}
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                {t('reconcile.quickConfirmBtn')}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => openReconcileModal(acc)}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/20"
+                            >
+                              <Scale className="h-3.5 w-3.5" />
+                              {t('dashboard.reconcileBtn')}
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );

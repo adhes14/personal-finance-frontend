@@ -4,18 +4,22 @@ import { CheckCircle2, TrendingUp } from 'lucide-react';
 import { apiClient, getErrorMessage } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { LanguageSelector } from '../components/LanguageSelector';
-import { getCurrencyLabel } from '../domain/currencies';
+import { FIAT_CURRENCIES, getCurrencyLabel } from '../domain/currencies';
+import {
+  NATIVE_LOCALE_NAMES,
+  SUPPORTED_LOCALES,
+  type SupportedLocale,
+} from '../i18n';
 import { useI18n } from '../i18n/I18nContext';
-
-const CURRENCIES = ['USD', 'BOB', 'EUR', 'ARS', 'CLP', 'COP', 'MXN', 'PEN', 'BRL'];
 
 export function RequestAccessPage() {
   const { user } = useAuth();
-  const { t, locale } = useI18n();
+  const { t, locale, setPreference } = useI18n();
 
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [baseCurrency, setBaseCurrency] = useState('USD');
+  const [selectedLocale, setSelectedLocale] = useState<SupportedLocale>(locale);
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
@@ -25,12 +29,23 @@ export function RequestAccessPage() {
     return <Navigate to={user.must_change_password ? '/change-password' : '/'} replace />;
   }
 
+  function handleLocaleChange(next: SupportedLocale) {
+    setSelectedLocale(next);
+    setPreference(next);
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
     setSubmitting(true);
     try {
-      await apiClient.requestAccess(email.trim(), fullName.trim(), baseCurrency, note.trim());
+      await apiClient.requestAccess(
+        email.trim(),
+        fullName.trim(),
+        baseCurrency,
+        note.trim(),
+        selectedLocale,
+      );
       setSubmitted(true);
     } catch (err) {
       setError(getErrorMessage(err, t('access.submitFailed')));
@@ -118,23 +133,44 @@ export function RequestAccessPage() {
                 />
               </div>
 
-              <div>
-                <label htmlFor="baseCurrency" className="mb-1 block text-xs font-medium text-slate-300">
-                  {t('auth.baseCurrency')}
-                </label>
-                <select
-                  id="baseCurrency"
-                  value={baseCurrency}
-                  onChange={(e) => setBaseCurrency(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
-                >
-                  {CURRENCIES.map((c) => (
-                    <option key={c} value={c}>
-                      {c} — {getCurrencyLabel(c, locale)}
-                    </option>
-                  ))}
-                </select>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="baseCurrency" className="mb-1 block text-xs font-medium text-slate-300">
+                    {t('auth.baseCurrency')}
+                  </label>
+                  <select
+                    id="baseCurrency"
+                    value={baseCurrency}
+                    onChange={(e) => setBaseCurrency(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
+                  >
+                    {FIAT_CURRENCIES.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.code} — {getCurrencyLabel(c.code, locale)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="preferredLocale" className="mb-1 block text-xs font-medium text-slate-300">
+                    {t('access.languageLabel')}
+                  </label>
+                  <select
+                    id="preferredLocale"
+                    value={selectedLocale}
+                    onChange={(e) => handleLocaleChange(e.target.value as SupportedLocale)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
+                  >
+                    {SUPPORTED_LOCALES.map((loc) => (
+                      <option key={loc} value={loc}>
+                        {NATIVE_LOCALE_NAMES[loc]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
+              <p className="-mt-2 text-[11px] text-slate-500">{t('access.languageHint')}</p>
 
               <div>
                 <label htmlFor="note" className="mb-1 block text-xs font-medium text-slate-300">

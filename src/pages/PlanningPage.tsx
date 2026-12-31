@@ -64,8 +64,10 @@ interface EditingCell {
 interface DefaultDialogState {
   category: Category;
   amount: string;
+  startMonth: number;
   overwriteOverrides: boolean;
   overrideCount: number;
+  error: string | null;
 }
 
 interface DrilldownState {
@@ -131,6 +133,7 @@ export function PlanningPage() {
 
   const currentDate = new Date();
   const currentYear = currentDate.getFullYear();
+  const currentMonth = currentDate.getMonth() + 1;
   const [year, setYear] = useState(currentYear);
   const [viewMode, setViewMode] = useState<ViewMode>('plan');
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
@@ -332,11 +335,14 @@ export function PlanningPage() {
     const overrideCount = byMonth
       ? Array.from(byMonth.values()).filter((p) => p.is_override).length
       : 0;
+    const defaultStartMonth = year === currentYear && planIndex.size === 0 ? currentMonth : 1;
     setDefaultModal({
       category: row.category,
       amount: row.monthlyDefault !== null ? String(row.monthlyDefault) : '',
+      startMonth: defaultStartMonth,
       overwriteOverrides: false,
       overrideCount,
+      error: null,
     });
   }
 
@@ -346,7 +352,7 @@ export function PlanningPage() {
     const raw = defaultModal.amount.trim() || '0';
     const err = validateDecimalInput(raw, 2, { allowNegative: false, allowZero: true });
     if (err) {
-      setNotice({ kind: 'warning', text: err });
+      setDefaultModal((prev) => (prev ? { ...prev, error: err } : null));
       return;
     }
 
@@ -358,6 +364,7 @@ export function PlanningPage() {
       existingPlans: allPlans,
       overwriteOverrides: defaultModal.overwriteOverrides,
       precision: 2,
+      startMonth: defaultModal.startMonth,
     });
 
     setSaving(true);
@@ -922,6 +929,16 @@ export function PlanningPage() {
           </div>
         )}
 
+        {viewMode === 'plan' && planIndex.size === 0 && (
+          <div className="flex flex-wrap items-start gap-2.5 rounded-xl border border-emerald-500/25 bg-emerald-500/5 px-4 py-3 text-xs text-emerald-100">
+            <SlidersHorizontal className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+            <div className="space-y-0.5">
+              <p className="font-semibold text-emerald-200">{t('planning.emptyYearTitle', { year })}</p>
+              <p className="text-emerald-100/80">{t('planning.emptyYearSubtitle')}</p>
+            </div>
+          </div>
+        )}
+
         {notice && (
           <div
             className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs ${
@@ -1450,6 +1467,12 @@ export function PlanningPage() {
               </button>
             </div>
 
+            {defaultModal.error && (
+              <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                {defaultModal.error}
+              </div>
+            )}
+
             <div>
               <label htmlFor="default-amt" className="mb-1 block text-xs font-medium text-slate-300">
                 {t('planning.defaultAmountLabel', { base: baseCurrency })}
@@ -1462,11 +1485,55 @@ export function PlanningPage() {
                 required
                 value={defaultModal.amount}
                 onChange={(e) =>
-                  setDefaultModal((prev) => (prev ? { ...prev, amount: e.target.value } : null))
+                  setDefaultModal((prev) =>
+                    prev ? { ...prev, amount: e.target.value, error: null } : null,
+                  )
                 }
                 placeholder="0.00"
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-slate-100 outline-none focus:border-emerald-500"
               />
+            </div>
+
+            <div>
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                <label htmlFor="default-start-month" className="text-xs font-medium text-slate-300">
+                  {t('planning.applyFromMonthLabel')}
+                </label>
+                {year === currentYear && currentMonth > 1 && defaultModal.startMonth !== currentMonth && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDefaultModal((prev) => (prev ? { ...prev, startMonth: currentMonth } : null))
+                    }
+                    className="text-[11px] font-medium text-emerald-400 hover:text-emerald-300"
+                  >
+                    {t('planning.fromCurrentMonthToDec', {
+                      month: monthLabelsShort[currentMonth - 1],
+                    })}
+                  </button>
+                )}
+              </div>
+              <select
+                id="default-start-month"
+                value={defaultModal.startMonth}
+                onChange={(e) =>
+                  setDefaultModal((prev) =>
+                    prev ? { ...prev, startMonth: Number(e.target.value) } : null,
+                  )
+                }
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
+              >
+                {monthLabelsFull.map((label, idx) => (
+                  <option key={idx + 1} value={idx + 1}>
+                    {idx + 1 === 1
+                      ? t('planning.monthRangeAllYear', { month: label })
+                      : t('planning.monthRangeFromToDec', { month: label })}
+                  </option>
+                ))}
+              </select>
+              <p className="mt-1 text-[11px] text-slate-500">
+                {t('planning.applyFromMonthHint')}
+              </p>
             </div>
 
             {defaultModal.overrideCount > 0 && (
@@ -1516,7 +1583,13 @@ export function PlanningPage() {
                   disabled={saving}
                   className="rounded-lg bg-emerald-500 px-4 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-60"
                 >
-                  {saving ? t('planning.applying') : t('planning.applyToYear')}
+                  {saving
+                    ? t('planning.applying')
+                    : defaultModal.startMonth === 1
+                      ? t('planning.applyToYear')
+                      : t('planning.applyFromMonthBtn', {
+                          month: monthLabelsShort[defaultModal.startMonth - 1],
+                        })}
                 </button>
               </div>
             </div>

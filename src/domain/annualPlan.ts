@@ -96,11 +96,13 @@ export interface BuildDefaultPlanBatchParams {
   existingPlans: AnnualPlan[];
   overwriteOverrides?: boolean;
   precision?: number;
+  startMonth?: number;
 }
 
 /**
- * Generates up to 12 AnnualPlan records setting the recurring monthly default.
- * Preserves per-month overrides unless `overwriteOverrides` is true.
+ * Generates AnnualPlan records from `startMonth` (default 1) through December,
+ * setting the recurring monthly default. Preserves per-month overrides unless
+ * `overwriteOverrides` is true.
  */
 export function buildDefaultPlanBatch(params: BuildDefaultPlanBatchParams): AnnualPlan[] {
   const {
@@ -111,8 +113,10 @@ export function buildDefaultPlanBatch(params: BuildDefaultPlanBatchParams): Annu
     existingPlans,
     overwriteOverrides = false,
     precision = 2,
+    startMonth = 1,
   } = params;
 
+  const clampedStart = Math.max(1, Math.min(12, Math.trunc(startMonth)));
   const normalizedAmount = normalizeDecimalString(amount, precision);
   const now = new Date().toISOString();
 
@@ -129,6 +133,9 @@ export function buildDefaultPlanBatch(params: BuildDefaultPlanBatchParams): Annu
 
   const batch: AnnualPlan[] = [];
   for (const month of MONTHS) {
+    if (month < clampedStart) {
+      continue;
+    }
     const existing = existingByMonth.get(month);
     if (existing?.is_override && !overwriteOverrides) {
       continue;

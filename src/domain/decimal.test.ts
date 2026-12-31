@@ -44,6 +44,11 @@ describe('decimal utilities', () => {
     expect(validateDecimalInput('-5', 2, { allowNegative: false })).not.toBeNull();
     expect(validateDecimalInput('0', 2, { allowZero: false })).not.toBeNull();
     expect(validateDecimalInput('', 2)).not.toBeNull();
+    // Decimal / ambiguous commas must be rejected instead of silently stripped
+    expect(validateDecimalInput('100,50', 2)).toContain('period (.)');
+    expect(validateDecimalInput('1,500', 2)).toContain('period (.)');
+    expect(validateDecimalInput('1.234,50', 2)).toContain('period (.)');
+    expect(validateDecimalInput('1,234.50', 2)).toBeNull();
   });
 
   it('formats decimal values cleanly for input editing', () => {

@@ -1200,4 +1200,57 @@ export const it: Record<TranslationKey, string> = {
   'admin.users.promoteConfirm': 'Dare a {{email}} accesso completo alla sezione Amministrazione?',
   'admin.users.demoteTitle': 'Revocare ruolo amministratore?',
   'admin.users.demoteConfirm': 'Riportare {{email}} al ruolo utente standard?',
+
+  // Onboarding & Initialization Enhancements
+  'validation.useDotForDecimals':
+    'Usa il punto (.) per i decimali senza separatore delle migliaia (es. 100.50).',
+  'categories.syncingInitialTitle': 'Sincronizzazione delle categorie iniziali...',
+  'categories.syncingInitialSubtitle':
+    'Attendi un momento mentre scarichiamo le categorie di base per evitare duplicati.',
+  'quickAdd.goToAccounts': 'Crea il mio primo conto',
+  'accounts.confirmInitialBalanceLabel': 'Conferma saldo iniziale oggi',
+  'accounts.confirmInitialBalanceHint':
+    'Crea un punto di riconciliazione iniziale (differenza 0) così il conto parte in verde.',
+  'reconcile.quickConfirmBtn': 'Conferma saldo',
+  'reconcile.quickConfirmTitle': 'Registra un punto iniziale con il saldo attuale di sistema',
+  'reconcile.quickConfirmNote': 'Conferma del saldo iniziale',
+  'reconcile.quickConfirmFailed': 'Impossibile confermare il saldo.',
+  'reconcile.quickConfirmSuccess': 'Saldo confermato per "{{name}}" ({{balance}}).',
+  'planning.emptyYearTitle': 'Nessun budget impostato per {{year}}',
+  'planning.emptyYearSubtitle':
+    'Inizia impostando un importo mensile predefinito sulle categorie principali (es. Stipendio, Casa, Cibo) invece di modificare 12 mesi uno per uno.',
+  'planning.applyFromMonthLabel': 'Applica da',
+  'planning.applyFromMonthHint':
+    'Inizi a metà anno? Lascia vuoti i mesi precedenti per non alterare i report YTD.',
+  'planning.fromCurrentMonthToDec': 'Da {{month}} a Dic',
+  'planning.monthRangeAllYear': '{{month}} – Dicembre (tutti i 12 mesi)',
+  'planning.monthRangeFromToDec': '{{month}} – Dicembre',
+  'planning.applyFromMonthBtn': 'Applica {{month}}–Dic',
+  'onboarding.aria': 'Passaggi iniziali',
+  'onboarding.title': 'Inizia in 4 passaggi',
+  'onboarding.subtitle':
+    'Configura gli elementi di base. Questa scheda si nasconde automaticamente al termine.',
+  'onboarding.progress': '{{done}}/{{total}} completati',
+  'onboarding.dismiss': 'Nascondi',
+  'onboarding.stepCurrencyTitle': 'Conferma valuta base ({{base}})',
+  'onboarding.stepCurrencyDesc':
+    'La valuta base viene usata per totali, pianificazione e patrimonio netto.',
+  'onboarding.confirmCurrency': 'Usa {{base}}',
+  'onboarding.changeCurrency': 'Cambia',
+  'onboarding.stepAccountsTitle': 'Crea i tuoi conti',
+  'onboarding.stepAccountsDesc':
+    'Aggiungi banca, contanti o risparmi con il saldo reale di oggi.',
+  'onboarding.openAccounts': 'Aggiungi conto',
+  'onboarding.stepPlanningTitle': 'Imposta un piano mensile semplice',
+  'onboarding.stepPlanningDesc':
+    'Inserisci un importo mensile predefinito per le categorie principali di entrate e spese.',
+  'onboarding.openPlanning': 'Apri piano',
+  'onboarding.stepFirstRecordTitle': 'Registra il primo movimento',
+  'onboarding.stepFirstRecordDesc':
+    'Usa il pulsante rapido (+) per entrate/uscite o conferma un saldo iniziale.',
+  'onboarding.addFirstTx': 'Aggiungi',
+  'onboarding.categoriesHintPrefix': 'Vuoi rivedere o personalizzare la configurazione iniziale? Visita',
+  'access.languageLabel': 'Lingua',
+  'access.languageHint':
+    'Usata per l’interfaccia e per creare le categorie iniziali in questa lingua.',
 };
