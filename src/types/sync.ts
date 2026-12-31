@@ -4,6 +4,7 @@ import type {
   Category,
   DebtProfile,
   ExchangeRate,
+  MonthlyClosing,
   ReconciliationCheckpoint,
   RecurringTemplate,
   Transaction,
@@ -17,7 +18,8 @@ export type DomainTableName =
   | 'transactions'
   | 'debtProfiles'
   | 'recurringTemplates'
-  | 'reconciliationCheckpoints';
+  | 'reconciliationCheckpoints'
+  | 'monthlyClosings';
 
 export interface SyncPayload {
   accounts: Account[];
@@ -28,6 +30,7 @@ export interface SyncPayload {
   debt_profiles: DebtProfile[];
   recurring_templates: RecurringTemplate[];
   reconciliation_checkpoints: ReconciliationCheckpoint[];
+  monthly_closings: MonthlyClosing[];
 }
 
 export interface SyncRequest {
@@ -78,4 +81,5 @@ export const EMPTY_SYNC_PAYLOAD = (): SyncPayload => ({
   debt_profiles: [],
   recurring_templates: [],
   reconciliation_checkpoints: [],
+  monthly_closings: [],
 });

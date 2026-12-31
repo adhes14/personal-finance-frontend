@@ -134,9 +134,55 @@ export interface ReconciliationCheckpoint extends SyncableRecord {
   note: string;
 }
 
+export interface AIStatus {
+  configured: boolean;
+  reason?: '' | 'server_not_configured' | 'daily_limit_reached' | string;
+  remaining_today?: number;
+  daily_limit?: number;
+}
+
+export type MonthlyCloseItemStatus = 'underspent' | 'overspent' | 'exact';
+export type MonthlyCloseSurplusAction = 'savings' | 'rollover' | 'split';
+
+export interface MonthlyCloseLineItem {
+  category_id: string;
+  category_name: string;
+  parent_name: string | null;
+  planned_amount: string;
+  actual_amount: string;
+  variance: string; // planned - actual (>0 underspent, <0 overspent)
+  status: MonthlyCloseItemStatus;
+  action: MonthlyCloseSurplusAction | 'from_savings' | 'none';
+  to_savings_amount: string;
+  to_rollover_amount: string;
+  from_savings_amount: string;
+  /** Rollback metadata for reverting next-month annual_plan edits on reopen. */
+  next_year?: number;
+  next_month?: number;
+  next_plan_id?: string | null;
+  next_plan_previous_amount?: string | null;
+  next_plan_previous_is_override?: boolean | null;
+  next_plan_was_created?: boolean;
+}
+
+export interface MonthlyClosing extends SyncableRecord {
+  year: number;
+  month: number;
+  base_currency: string;
+  total_saved_from_budget: string;
+  total_rolled_over: string;
+  total_drawn_from_savings: string;
+  net_result: string;
+  items_json: MonthlyCloseLineItem[];
+  savings_transaction_id: string | null;
+  note: string;
+  closed_at: string;
+}
+
 export interface AuthResponse {
   access_token: string;
   refresh_token?: string;
   user: UserProfile;
   ai_configured?: boolean;
+  ai_status?: AIStatus;
 }

@@ -14,6 +14,7 @@ import { ForcePasswordChangePage } from './pages/ForcePasswordChangePage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { LoginPage } from './pages/LoginPage';
 import { PlanningPage } from './pages/PlanningPage';
+import { ProfilePage } from './pages/ProfilePage';
 import { ReconcilePage } from './pages/ReconcilePage';
 import { RecurringPage } from './pages/RecurringPage';
 import { RequestAccessPage } from './pages/RequestAccessPage';
@@ -106,6 +107,14 @@ export function App() {
                 element={
                   <ProtectedRoute>
                     <CurrenciesPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/profile"
+                element={
+                  <ProtectedRoute>
+                    <ProfilePage />
                   </ProtectedRoute>
                 }
               />

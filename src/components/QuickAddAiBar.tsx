@@ -14,6 +14,9 @@ interface QuickAddAiBarProps {
   baseCurrency: string;
   accounts: Account[];
   categories: Category[];
+  remainingToday?: number;
+  dailyLimit?: number;
+  onQuotaChange?: (remaining: number) => void;
   onParsed: (result: ParseTransactionResponse) => void;
 }
 
@@ -32,6 +35,9 @@ export function QuickAddAiBar({
   baseCurrency,
   accounts,
   categories,
+  remainingToday,
+  dailyLimit,
+  onQuotaChange,
   onParsed,
 }: QuickAddAiBarProps) {
   const { t, locale } = useI18n();
@@ -105,6 +111,9 @@ export function QuickAddAiBar({
         categories,
       });
       const result = await apiClient.parseTransactionWithAi(payload);
+      if (typeof result.remaining_today === 'number') {
+        onQuotaChange?.(result.remaining_today);
+      }
       onParsed(result);
       setWarnings(result.warnings ?? []);
       setSuccessNote(t('quickAdd.ai.applied'));
@@ -216,13 +225,22 @@ export function QuickAddAiBar({
       )}
 
       {!error && (warnings.length > 0 || successNote) && (
-        <div className="flex items-start gap-1.5 px-1 text-[11px] text-slate-300">
-          <Info className="mt-0.5 h-3 w-3 shrink-0 text-violet-300" aria-hidden="true" />
-          <span>
-            {warnings.length > 0
-              ? warnings.map((code) => t(WARNING_LABEL_KEYS[code])).join(' · ')
-              : successNote}
-          </span>
+        <div className="flex items-start justify-between gap-2 px-1 text-[11px] text-slate-300">
+          <div className="flex items-start gap-1.5">
+            <Info className="mt-0.5 h-3 w-3 shrink-0 text-violet-300" aria-hidden="true" />
+            <span>
+              {warnings.length > 0
+                ? warnings.map((code) => t(WARNING_LABEL_KEYS[code])).join(' · ')
+                : successNote}
+            </span>
+          </div>
+          {typeof remainingToday === 'number' && (
+            <span className="shrink-0 font-mono text-[10px] text-slate-400">
+              {typeof dailyLimit === 'number'
+                ? t('quickAdd.ai.quotaRemainingOf', { remaining: remainingToday, limit: dailyLimit })
+                : t('quickAdd.ai.quotaRemaining', { remaining: remainingToday })}
+            </span>
+          )}
         </div>
       )}
     </div>

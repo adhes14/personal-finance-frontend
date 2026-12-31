@@ -13,6 +13,7 @@ import {
   Scale,
   Shield,
   TrendingUp,
+  UserCircle,
   Wallet,
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
@@ -89,9 +90,21 @@ export function AppLayout({ children }: { children: ReactNode }) {
             <SyncStatusBadge />
             <LanguageSelector compact />
             {user && (
-              <div className="hidden items-center gap-2 border-l border-slate-800 pl-3 text-xs text-slate-400 lg:flex">
-                <span>{user.email}</span>
-              </div>
+              <NavLink
+                to="/profile"
+                title={t('nav.profileTitle')}
+                aria-label={t('nav.profile')}
+                className={({ isActive }) =>
+                  `inline-flex min-h-9 min-w-9 items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition sm:min-h-0 sm:min-w-0 ${
+                    isActive
+                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                      : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-emerald-500/40 hover:text-slate-100'
+                  }`
+                }
+              >
+                <UserCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden max-w-[10rem] truncate lg:inline">{user.email}</span>
+              </NavLink>
             )}
             <button
               type="button"

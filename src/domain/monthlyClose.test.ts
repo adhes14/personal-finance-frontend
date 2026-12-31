@@ -1,11 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import type { Account, Category, Transaction } from '../types/domain';
+import type { Account, AnnualPlan, Category, MonthlyClosing, Transaction } from '../types/domain';
 import {
+  buildMonthlyCloseBudgetReview,
+  buildMonthlyCloseLineItems,
   buildMonthlyCloseTransaction,
+  computeAccumulatedBudgetSavings,
   computeMonthlyCloseSummary,
+  computeMonthlyCloseTotals,
   computeReservedSavingsByAccount,
   computeTotalSavingsPoolInBase,
+  getNextYearMonth,
   parseMonthlyCloseNote,
+  prepareMonthlyCloseRollovers,
+  prepareRevertMonthlyCloseRollovers,
 } from './monthlyClose';
 import { computeAccountBalances } from './transactions';
 
@@ -211,5 +218,203 @@ describe('monthlyClose domain engine', () => {
     expect(summary.expenses).toBe(3200);
     expect(summary.unallocatedNet).toBe(1800);
     expect(summary.isClosed).toBe(false);
+  });
+});
+
+describe('category-by-category month-end closing', () => {
+  const expParent: Category = {
+    id: 'cat-living',
+    user_id: 'u1',
+    parent_id: null,
+    name: 'Living',
+    type: 'expense',
+    sort_order: 10,
+    is_archived: false,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    deleted_at: null,
+  };
+  const expFood: Category = {
+    id: 'cat-food',
+    user_id: 'u1',
+    parent_id: 'cat-living',
+    name: 'Food',
+    type: 'expense',
+    sort_order: 10,
+    is_archived: false,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    deleted_at: null,
+  };
+  const expTransport: Category = {
+    id: 'cat-transport',
+    user_id: 'u1',
+    parent_id: 'cat-living',
+    name: 'Transport',
+    type: 'expense',
+    sort_order: 20,
+    is_archived: false,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    deleted_at: null,
+  };
+  const expUnplanned: Category = {
+    id: 'cat-unplanned',
+    user_id: 'u1',
+    parent_id: null,
+    name: 'Medical',
+    type: 'expense',
+    sort_order: 30,
+    is_archived: false,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    deleted_at: null,
+  };
+  const allCats = [...categories, expParent, expFood, expTransport, expUnplanned];
+
+  const makeTx = (id: string, type: Transaction['type'], catId: string, amount: string, date: string): Transaction => ({
+    id,
+    user_id: 'u1',
+    type,
+    account_id: 'acc-bank',
+    to_account_id: null,
+    category_id: catId,
+    amount,
+    to_amount: null,
+    frozen_exchange_rate: '1',
+    implicit_rate: null,
+    transaction_date: `${date}T12:00:00Z`,
+    note: '',
+    recurring_template_id: null,
+    debt_profile_id: null,
+    debt_payment_group_id: null,
+    debt_component: null,
+    created_at: `${date}T12:00:00Z`,
+    updated_at: `${date}T12:00:00Z`,
+    deleted_at: null,
+  });
+
+  it('classifies underspent, overspent, and unplanned expenses and computes split totals', () => {
+    const plans: AnnualPlan[] = [
+      { id: 'p-food', user_id: 'u1', category_id: 'cat-food', year: 2026, month: 12, planned_amount: '500.00', is_override: false, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', deleted_at: null },
+      { id: 'p-tr', user_id: 'u1', category_id: 'cat-transport', year: 2026, month: 12, planned_amount: '200.00', is_override: false, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', deleted_at: null },
+      { id: 'p-inc', user_id: 'u1', category_id: 'cat-inc', year: 2026, month: 12, planned_amount: '3000.00', is_override: false, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', deleted_at: null },
+    ];
+    const txs: Transaction[] = [
+      makeTx('tx-inc', 'income', 'cat-inc', '3100', '2026-12-01'),
+      makeTx('tx-food', 'expense', 'cat-food', '300', '2026-12-10'), // underspent +200
+      makeTx('tx-tr', 'expense', 'cat-transport', '260', '2026-12-15'), // overspent -60
+      makeTx('tx-med', 'expense', 'cat-unplanned', '40', '2026-12-20'), // unplanned -40
+    ];
+
+    const review = buildMonthlyCloseBudgetReview(2026, 12, allCats, plans, txs);
+    expect(review.reference.incomePlanned).toBe(3000);
+    expect(review.reference.incomeActual).toBe(3100);
+    // Parent container 'Living' is skipped because it has children and no direct plan/tx
+    expect(review.lines.map((l) => l.categoryId)).toEqual(['cat-food', 'cat-transport', 'cat-unplanned']);
+
+    const totals = computeMonthlyCloseTotals(review.lines, {
+      'cat-food': { action: 'split', toSavingsAmount: 120 }, // 120 savings, 80 rollover
+    });
+    expect(totals.totalSavedFromBudget).toBe(120);
+    expect(totals.totalRolledOver).toBe(80);
+    expect(totals.totalDrawnFromSavings).toBe(100); // 60 + 40
+    expect(totals.netResult).toBe(20); // 120 - 100
+  });
+
+  it('rolls over December surplus into January of next year and reverts cleanly on reopen', () => {
+    expect(getNextYearMonth(2026, 12)).toEqual({ year: 2027, month: 1 });
+    expect(getNextYearMonth(2026, 5)).toEqual({ year: 2026, month: 6 });
+
+    const existingJanPlan: AnnualPlan = {
+      id: 'p-food-jan27',
+      user_id: 'u1',
+      category_id: 'cat-food',
+      year: 2027,
+      month: 1,
+      planned_amount: '500.00',
+      is_override: false,
+      created_at: '2026-12-01T00:00:00Z',
+      updated_at: '2026-12-01T00:00:00Z',
+      deleted_at: null,
+    };
+
+    const review = buildMonthlyCloseBudgetReview(
+      2026,
+      12,
+      allCats,
+      [
+        { id: 'p-food-dec', user_id: 'u1', category_id: 'cat-food', year: 2026, month: 12, planned_amount: '500.00', is_override: false, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', deleted_at: null },
+        { id: 'p-tr-dec', user_id: 'u1', category_id: 'cat-transport', year: 2026, month: 12, planned_amount: '150.00', is_override: false, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', deleted_at: null },
+        existingJanPlan,
+      ],
+      [
+        makeTx('tx-food', 'expense', 'cat-food', '400', '2026-12-10'), // +100
+        makeTx('tx-tr', 'expense', 'cat-transport', '100', '2026-12-10'), // +50
+      ],
+    );
+
+    const items = buildMonthlyCloseLineItems(review.lines, {
+      'cat-food': { action: 'rollover', toSavingsAmount: 0 },
+      'cat-transport': { action: 'rollover', toSavingsAmount: 0 },
+    });
+
+    const { plansToSave, itemsWithMeta } = prepareMonthlyCloseRollovers(
+      'u1',
+      2026,
+      12,
+      items,
+      [existingJanPlan],
+      '2026-12-31T23:00:00Z',
+    );
+    expect(plansToSave).toHaveLength(2);
+    const updatedFood = plansToSave.find((p) => p.category_id === 'cat-food')!;
+    expect(updatedFood.id).toBe('p-food-jan27');
+    expect(updatedFood.planned_amount).toBe('600.00');
+    expect(updatedFood.is_override).toBe(true);
+
+    const createdTr = plansToSave.find((p) => p.category_id === 'cat-transport')!;
+    expect(createdTr.year).toBe(2027);
+    expect(createdTr.month).toBe(1);
+    expect(createdTr.planned_amount).toBe('50.00');
+
+    const closing: MonthlyClosing = {
+      id: 'mc-dec26',
+      user_id: 'u1',
+      year: 2026,
+      month: 12,
+      base_currency: 'BOB',
+      total_saved_from_budget: '0.00',
+      total_rolled_over: '150.00',
+      total_drawn_from_savings: '0.00',
+      net_result: '0.00',
+      items_json: itemsWithMeta,
+      savings_transaction_id: null,
+      note: '',
+      closed_at: '2026-12-31T23:00:00Z',
+      created_at: '2026-12-31T23:00:00Z',
+      updated_at: '2026-12-31T23:00:00Z',
+      deleted_at: null,
+    };
+
+    const reverted = prepareRevertMonthlyCloseRollovers(closing, plansToSave, '2027-01-01T00:00:00Z');
+    expect(reverted.plansToSave).toHaveLength(1);
+    expect(reverted.plansToSave[0].id).toBe('p-food-jan27');
+    expect(reverted.plansToSave[0].planned_amount).toBe('500.00');
+    expect(reverted.plansToSave[0].is_override).toBe(false);
+    expect(reverted.planIdsToSoftDelete).toEqual([createdTr.id]);
+  });
+
+  it('accumulates net results chronologically across months', () => {
+    const closings: MonthlyClosing[] = [
+      { id: 'c1', user_id: 'u1', year: 2026, month: 10, base_currency: 'BOB', total_saved_from_budget: '200.00', total_rolled_over: '0.00', total_drawn_from_savings: '50.00', net_result: '150.00', items_json: [], savings_transaction_id: null, note: '', closed_at: '2026-10-31T00:00:00Z', created_at: '2026-10-31T00:00:00Z', updated_at: '2026-10-31T00:00:00Z', deleted_at: null },
+      { id: 'c2', user_id: 'u1', year: 2026, month: 11, base_currency: 'BOB', total_saved_from_budget: '20.00', total_rolled_over: '0.00', total_drawn_from_savings: '70.00', net_result: '-50.00', items_json: [], savings_transaction_id: null, note: '', closed_at: '2026-11-30T00:00:00Z', created_at: '2026-11-30T00:00:00Z', updated_at: '2026-11-30T00:00:00Z', deleted_at: null },
+      { id: 'c3', user_id: 'u1', year: 2026, month: 12, base_currency: 'BOB', total_saved_from_budget: '80.00', total_rolled_over: '0.00', total_drawn_from_savings: '0.00', net_result: '80.00', items_json: [], savings_transaction_id: null, note: '', closed_at: '2026-12-31T00:00:00Z', created_at: '2026-12-31T00:00:00Z', updated_at: '2026-12-31T00:00:00Z', deleted_at: null },
+    ];
+
+    const decAcc = computeAccumulatedBudgetSavings(closings, 2026, 12);
+    expect(decAcc.previousAccumulated).toBe(100); // 150 - 50
+    expect(decAcc.currentClosing?.id).toBe('c3');
+    expect(decAcc.allTimeAccumulated).toBe(180); // 150 - 50 + 80
   });
 });

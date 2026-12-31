@@ -40,8 +40,10 @@ import {
   type ComparisonCategoryRow,
 } from '../domain/executionGrid';
 import {
+  computeAccumulatedBudgetSavings,
   computeTotalSavingsPoolInBase,
   indexMonthlyClosesForYear,
+  indexMonthlyClosingsForYear,
 } from '../domain/monthlyClose';
 import { getTransactionBaseAmount, toDateInputValue } from '../domain/transactions';
 import { getIntlLocale } from '../i18n';
@@ -189,6 +191,12 @@ export function PlanningPage() {
     [],
   );
 
+  const monthlyClosings = useLiveQuery(
+    () => db.monthlyClosings.filter((c) => c.deleted_at === null).toArray(),
+    [],
+    [],
+  );
+
   const accountById = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
 
   const planIndex = useMemo(() => buildAnnualPlanIndex(allPlans, year), [allPlans, year]);
@@ -222,6 +230,14 @@ export function PlanningPage() {
   const closesForYear = useMemo(
     () => indexMonthlyClosesForYear(transactions, year),
     [transactions, year],
+  );
+  const closingsForYear = useMemo(
+    () => indexMonthlyClosingsForYear(monthlyClosings, year),
+    [monthlyClosings, year],
+  );
+  const closingAccumulation = useMemo(
+    () => computeAccumulatedBudgetSavings(monthlyClosings, year, 12),
+    [monthlyClosings, year],
   );
   const plannedDisbursements = useMemo(
     () =>
@@ -849,6 +865,13 @@ export function PlanningPage() {
                     amount: formatAmount(savingsPool.total, 2, baseCurrency),
                   })}
                 </p>
+                {monthlyClosings.length > 0 && (
+                  <p className="mt-0.5 font-mono text-[11px] text-emerald-400/90">
+                    {t('planning.closingAccumulated', {
+                      amount: formatAmount(closingAccumulation.allTimeAccumulated, 2, baseCurrency),
+                    })}
+                  </p>
+                )}
               </div>
             </>
           )}
@@ -1022,7 +1045,8 @@ export function PlanningPage() {
                     {viewMode === 'plan' ? t('planning.colDefaultMo') : t('planning.colYearPlan')}
                   </th>
                   {monthLabelsShort.map((m, idx) => {
-                    const isClosed = (closesForYear.get(idx + 1)?.length ?? 0) > 0;
+                    const isClosed =
+                      closingsForYear.has(idx + 1) || (closesForYear.get(idx + 1)?.length ?? 0) > 0;
                     return (
                       <th
                         key={m}
@@ -1708,8 +1732,10 @@ export function PlanningPage() {
         month={activeMonthForClose}
         accounts={accounts}
         categories={allCategories}
+        annualPlans={allPlans}
         transactions={transactions}
         exchangeRates={exchangeRates}
+        monthlyClosings={monthlyClosings}
         onClose={() => setCloseMonthTarget(null)}
         onSaved={(text) => setNotice({ kind: 'info', text })}
       />

@@ -1,4 +1,13 @@
-import type { Account, Category, ExchangeRate, Transaction } from '../types/domain';
+import type {
+  Account,
+  AnnualPlan,
+  Category,
+  ExchangeRate,
+  MonthlyCloseLineItem,
+  MonthlyCloseSurplusAction,
+  MonthlyClosing,
+  Transaction,
+} from '../types/domain';
 import { convertToBaseCurrency, normalizeDecimalString, resolveExchangeRate } from './decimal';
 import {
   calculateImplicitRate,
@@ -411,3 +420,463 @@ export function buildMonthlyCloseTransaction(
 
   return { transaction };
 }
+
+/* -------------------------------------------------------------------------- */
+/* Category-by-Category Month-End Closing (Plan vs. Execution)                */
+/* -------------------------------------------------------------------------- */
+
+const EPSILON = 0.005;
+
+export function getNextYearMonth(year: number, month: number): { year: number; month: number } {
+  if (month >= 12) {
+    return { year: year + 1, month: 1 };
+  }
+  return { year, month: month + 1 };
+}
+
+export interface MonthlyCloseBudgetLine {
+  categoryId: string;
+  categoryName: string;
+  parentId: string | null;
+  parentName: string | null;
+  sortOrder: number;
+  parentSortOrder: number;
+  planned: number;
+  actual: number;
+  variance: number; // planned - actual (>0 underspent, <0 overspent)
+  status: 'underspent' | 'overspent' | 'exact';
+}
+
+export interface MonthlyCloseReferenceSummary {
+  incomePlanned: number;
+  incomeActual: number;
+  savingsPlanned: number;
+  savingsActual: number;
+  investmentPlanned: number;
+  investmentActual: number;
+  debtPlanned: number;
+  debtActual: number;
+  goalsPlanned: number;
+  goalsActual: number;
+}
+
+export interface MonthlyCloseBudgetReview {
+  year: number;
+  month: number;
+  lines: MonthlyCloseBudgetLine[];
+  reference: MonthlyCloseReferenceSummary;
+}
+
+export function buildMonthlyCloseBudgetReview(
+  year: number,
+  month: number,
+  categories: Category[],
+  annualPlans: AnnualPlan[],
+  transactions: Transaction[],
+): MonthlyCloseBudgetReview {
+  const activeCats = categories.filter((c) => c.deleted_at === null);
+  const catById = new Map(activeCats.map((c) => [c.id, c]));
+  const parentIdsWithChildren = new Set<string>();
+  for (const c of activeCats) {
+    if (c.parent_id && catById.has(c.parent_id)) {
+      parentIdsWithChildren.add(c.parent_id);
+    }
+  }
+
+  const plannedByCat = new Map<string, number>();
+  for (const p of annualPlans) {
+    if (p.deleted_at !== null || p.year !== year || p.month !== month) continue;
+    const val = Number(p.planned_amount);
+    if (!Number.isFinite(val)) continue;
+    plannedByCat.set(p.category_id, (plannedByCat.get(p.category_id) ?? 0) + val);
+  }
+
+  const actualByCat = new Map<string, number>();
+  let incomeActual = 0;
+  let savingsActual = 0;
+  let investmentActual = 0;
+  let debtActual = 0;
+
+  for (const tx of transactions) {
+    if (tx.deleted_at !== null || tx.type === 'adjustment' || tx.type === 'valuation') continue;
+    const ym = getTransactionYearMonth(tx);
+    if (ym.year !== year || ym.month !== month) continue;
+
+    const baseVal = getTransactionBaseAmount(tx);
+    if (!Number.isFinite(baseVal)) continue;
+
+    if (tx.type === 'income') {
+      incomeActual += baseVal;
+    } else if (tx.type === 'expense') {
+      if (tx.category_id) {
+        actualByCat.set(tx.category_id, (actualByCat.get(tx.category_id) ?? 0) + baseVal);
+      }
+    } else if (tx.type === 'transfer' && tx.category_id) {
+      const cat = catById.get(tx.category_id);
+      if (cat?.type === 'savings') savingsActual += baseVal;
+      else if (cat?.type === 'investment') investmentActual += baseVal;
+      else if (cat?.type === 'debt') debtActual += baseVal;
+    }
+  }
+
+  let incomePlanned = 0;
+  let savingsPlanned = 0;
+  let investmentPlanned = 0;
+  let debtPlanned = 0;
+
+  for (const [catId, val] of plannedByCat.entries()) {
+    const cat = catById.get(catId);
+    if (!cat) continue;
+    if (cat.type === 'income') incomePlanned += val;
+    else if (cat.type === 'savings') savingsPlanned += val;
+    else if (cat.type === 'investment') investmentPlanned += val;
+    else if (cat.type === 'debt') debtPlanned += val;
+  }
+
+  const lines: MonthlyCloseBudgetLine[] = [];
+  for (const cat of activeCats) {
+    if (cat.type !== 'expense') continue;
+    const isParentWithChildren = parentIdsWithChildren.has(cat.id);
+    const planned = plannedByCat.get(cat.id) ?? 0;
+    const actual = actualByCat.get(cat.id) ?? 0;
+
+    // Skip parent containers unless transactions/plan were booked directly onto the parent itself.
+    if (isParentWithChildren && planned <= EPSILON && actual <= EPSILON) continue;
+    if (planned <= EPSILON && actual <= EPSILON) continue;
+
+    const variance = planned - actual;
+    const status: 'underspent' | 'overspent' | 'exact' =
+      variance > EPSILON ? 'underspent' : variance < -EPSILON ? 'overspent' : 'exact';
+
+    const parent = cat.parent_id ? catById.get(cat.parent_id) ?? null : null;
+
+    lines.push({
+      categoryId: cat.id,
+      categoryName: cat.name,
+      parentId: parent?.id ?? null,
+      parentName: parent?.name ?? null,
+      sortOrder: cat.sort_order ?? 0,
+      parentSortOrder: parent ? parent.sort_order ?? 0 : cat.sort_order ?? 0,
+      planned,
+      actual,
+      variance,
+      status,
+    });
+  }
+
+  lines.sort((a, b) => {
+    if (a.parentSortOrder !== b.parentSortOrder) return a.parentSortOrder - b.parentSortOrder;
+    const pCmp = (a.parentName ?? a.categoryName).localeCompare(b.parentName ?? b.categoryName);
+    if (pCmp !== 0) return pCmp;
+    if (a.parentId === null && b.parentId !== null) return -1;
+    if (a.parentId !== null && b.parentId === null) return 1;
+    if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+    return a.categoryName.localeCompare(b.categoryName);
+  });
+
+  return {
+    year,
+    month,
+    lines,
+    reference: {
+      incomePlanned,
+      incomeActual,
+      savingsPlanned,
+      savingsActual,
+      investmentPlanned,
+      investmentActual,
+      debtPlanned,
+      debtActual,
+      goalsPlanned: savingsPlanned + investmentPlanned + debtPlanned,
+      goalsActual: savingsActual + investmentActual + debtActual,
+    },
+  };
+}
+
+export interface SurplusLineDecision {
+  action: MonthlyCloseSurplusAction;
+  /** Used when action === 'split' (amount going to savings; remainder goes to rollover). */
+  toSavingsAmount: number;
+}
+
+export function resolveSurplusSplit(
+  surplus: number,
+  decision?: SurplusLineDecision,
+): { action: MonthlyCloseSurplusAction; toSavings: number; toRollover: number } {
+  const safeSurplus = Math.max(0, surplus);
+  const action = decision?.action ?? 'savings';
+  if (action === 'savings') {
+    return { action, toSavings: safeSurplus, toRollover: 0 };
+  }
+  if (action === 'rollover') {
+    return { action, toSavings: 0, toRollover: safeSurplus };
+  }
+  const rawSav = Number(decision?.toSavingsAmount ?? safeSurplus);
+  const clamped = Number.isFinite(rawSav) ? Math.min(safeSurplus, Math.max(0, rawSav)) : safeSurplus;
+  const toSavings = Math.round(clamped * 100) / 100;
+  const toRollover = Math.max(0, Math.round((safeSurplus - toSavings) * 100) / 100);
+  return { action, toSavings, toRollover };
+}
+
+export interface MonthlyCloseTotals {
+  totalSavedFromBudget: number;
+  totalRolledOver: number;
+  totalDrawnFromSavings: number;
+  netResult: number;
+}
+
+export function computeMonthlyCloseTotals(
+  lines: MonthlyCloseBudgetLine[],
+  decisions: Record<string, SurplusLineDecision>,
+): MonthlyCloseTotals {
+  let totalSavedFromBudget = 0;
+  let totalRolledOver = 0;
+  let totalDrawnFromSavings = 0;
+
+  for (const line of lines) {
+    if (line.status === 'underspent') {
+      const split = resolveSurplusSplit(line.variance, decisions[line.categoryId]);
+      totalSavedFromBudget += split.toSavings;
+      totalRolledOver += split.toRollover;
+    } else if (line.status === 'overspent') {
+      totalDrawnFromSavings += Math.abs(line.variance);
+    }
+  }
+
+  const r = (n: number) => Math.round(n * 100) / 100;
+  const saved = r(totalSavedFromBudget);
+  const rolled = r(totalRolledOver);
+  const drawn = r(totalDrawnFromSavings);
+
+  return {
+    totalSavedFromBudget: saved,
+    totalRolledOver: rolled,
+    totalDrawnFromSavings: drawn,
+    netResult: r(saved - drawn),
+  };
+}
+
+export function indexMonthlyClosingsForYear(
+  closings: MonthlyClosing[],
+  year: number,
+): Map<number, MonthlyClosing> {
+  const map = new Map<number, MonthlyClosing>();
+  for (const c of closings) {
+    if (c.deleted_at !== null || c.year !== year) continue;
+    const prev = map.get(c.month);
+    if (!prev || Date.parse(c.updated_at) >= Date.parse(prev.updated_at)) {
+      map.set(c.month, c);
+    }
+  }
+  return map;
+}
+
+export function computeAccumulatedBudgetSavings(
+  closings: MonthlyClosing[],
+  targetYear: number,
+  targetMonth: number,
+): {
+  previousAccumulated: number;
+  currentClosing: MonthlyClosing | null;
+  allTimeAccumulated: number;
+} {
+  const latestByPeriod = new Map<number, MonthlyClosing>();
+  for (const c of closings) {
+    if (c.deleted_at !== null) continue;
+    const key = c.year * 100 + c.month;
+    const prev = latestByPeriod.get(key);
+    if (!prev || Date.parse(c.updated_at) >= Date.parse(prev.updated_at)) {
+      latestByPeriod.set(key, c);
+    }
+  }
+
+  const targetKey = targetYear * 100 + targetMonth;
+  let previousAccumulated = 0;
+  let allTimeAccumulated = 0;
+
+  for (const [key, c] of latestByPeriod.entries()) {
+    const net = Number(c.net_result);
+    if (!Number.isFinite(net)) continue;
+    allTimeAccumulated += net;
+    if (key < targetKey) {
+      previousAccumulated += net;
+    }
+  }
+
+  const r = (n: number) => Math.round(n * 100) / 100;
+  return {
+    previousAccumulated: r(previousAccumulated),
+    currentClosing: latestByPeriod.get(targetKey) ?? null,
+    allTimeAccumulated: r(allTimeAccumulated),
+  };
+}
+
+export function buildMonthlyCloseLineItems(
+  lines: MonthlyCloseBudgetLine[],
+  decisions: Record<string, SurplusLineDecision>,
+): MonthlyCloseLineItem[] {
+  return lines.map((line) => {
+    if (line.status === 'underspent') {
+      const split = resolveSurplusSplit(line.variance, decisions[line.categoryId]);
+      return {
+        category_id: line.categoryId,
+        category_name: line.categoryName,
+        parent_name: line.parentName,
+        planned_amount: normalizeDecimalString(line.planned.toFixed(2), 2),
+        actual_amount: normalizeDecimalString(line.actual.toFixed(2), 2),
+        variance: normalizeDecimalString(line.variance.toFixed(2), 2),
+        status: 'underspent',
+        action: split.action,
+        to_savings_amount: normalizeDecimalString(split.toSavings.toFixed(2), 2),
+        to_rollover_amount: normalizeDecimalString(split.toRollover.toFixed(2), 2),
+        from_savings_amount: '0.00',
+      };
+    }
+    if (line.status === 'overspent') {
+      const drawn = Math.abs(line.variance);
+      return {
+        category_id: line.categoryId,
+        category_name: line.categoryName,
+        parent_name: line.parentName,
+        planned_amount: normalizeDecimalString(line.planned.toFixed(2), 2),
+        actual_amount: normalizeDecimalString(line.actual.toFixed(2), 2),
+        variance: normalizeDecimalString(line.variance.toFixed(2), 2),
+        status: 'overspent',
+        action: 'from_savings',
+        to_savings_amount: '0.00',
+        to_rollover_amount: '0.00',
+        from_savings_amount: normalizeDecimalString(drawn.toFixed(2), 2),
+      };
+    }
+    return {
+      category_id: line.categoryId,
+      category_name: line.categoryName,
+      parent_name: line.parentName,
+      planned_amount: normalizeDecimalString(line.planned.toFixed(2), 2),
+      actual_amount: normalizeDecimalString(line.actual.toFixed(2), 2),
+      variance: '0.00',
+      status: 'exact',
+      action: 'none',
+      to_savings_amount: '0.00',
+      to_rollover_amount: '0.00',
+      from_savings_amount: '0.00',
+    };
+  });
+}
+
+export function prepareMonthlyCloseRollovers(
+  userId: string,
+  year: number,
+  month: number,
+  items: MonthlyCloseLineItem[],
+  allPlans: AnnualPlan[],
+  nowISO = new Date().toISOString(),
+): {
+  plansToSave: AnnualPlan[];
+  itemsWithMeta: MonthlyCloseLineItem[];
+} {
+  const { year: nextYear, month: nextMonth } = getNextYearMonth(year, month);
+  const existingByCat = new Map<string, AnnualPlan>();
+  for (const p of allPlans) {
+    if (p.deleted_at !== null || p.year !== nextYear || p.month !== nextMonth) continue;
+    existingByCat.set(p.category_id, p);
+  }
+
+  const plansToSave: AnnualPlan[] = [];
+  const itemsWithMeta: MonthlyCloseLineItem[] = items.map((item) => {
+    const rollover = Number(item.to_rollover_amount);
+    if (!Number.isFinite(rollover) || rollover <= EPSILON) {
+      return item;
+    }
+
+    const existing = existingByCat.get(item.category_id);
+    if (existing) {
+      const prevAmt = Number(existing.planned_amount) || 0;
+      const newAmt = normalizeDecimalString((prevAmt + rollover).toFixed(2), 2);
+      const updated: AnnualPlan = {
+        ...existing,
+        planned_amount: newAmt,
+        is_override: true,
+        updated_at: nowISO,
+      };
+      plansToSave.push(updated);
+      return {
+        ...item,
+        next_year: nextYear,
+        next_month: nextMonth,
+        next_plan_id: existing.id,
+        next_plan_previous_amount: existing.planned_amount,
+        next_plan_previous_is_override: existing.is_override,
+        next_plan_was_created: false,
+      };
+    }
+
+    const created: AnnualPlan = {
+      id: crypto.randomUUID(),
+      user_id: userId,
+      category_id: item.category_id,
+      year: nextYear,
+      month: nextMonth,
+      planned_amount: normalizeDecimalString(rollover.toFixed(2), 2),
+      is_override: true,
+      created_at: nowISO,
+      updated_at: nowISO,
+      deleted_at: null,
+    };
+    plansToSave.push(created);
+    return {
+      ...item,
+      next_year: nextYear,
+      next_month: nextMonth,
+      next_plan_id: created.id,
+      next_plan_previous_amount: null,
+      next_plan_previous_is_override: null,
+      next_plan_was_created: true,
+    };
+  });
+
+  return { plansToSave, itemsWithMeta };
+}
+
+export function prepareRevertMonthlyCloseRollovers(
+  closing: MonthlyClosing,
+  allPlans: AnnualPlan[],
+  nowISO = new Date().toISOString(),
+): {
+  plansToSave: AnnualPlan[];
+  planIdsToSoftDelete: string[];
+} {
+  const planById = new Map(allPlans.map((p) => [p.id, p]));
+  const plansToSave: AnnualPlan[] = [];
+  const planIdsToSoftDelete: string[] = [];
+
+  for (const item of closing.items_json ?? []) {
+    if (!item.next_plan_id) continue;
+    const rollover = Number(item.to_rollover_amount);
+    if (!Number.isFinite(rollover) || rollover <= EPSILON) continue;
+
+    if (item.next_plan_was_created) {
+      planIdsToSoftDelete.push(item.next_plan_id);
+      continue;
+    }
+
+    const current = planById.get(item.next_plan_id);
+    if (!current || current.deleted_at !== null) continue;
+
+    const currentNum = Number(current.planned_amount) || 0;
+    const revertedAmount =
+      item.next_plan_previous_amount != null
+        ? item.next_plan_previous_amount
+        : normalizeDecimalString(Math.max(0, currentNum - rollover).toFixed(2), 2);
+
+    plansToSave.push({
+      ...current,
+      planned_amount: revertedAmount,
+      is_override: item.next_plan_previous_is_override ?? current.is_override,
+      updated_at: nowISO,
+    });
+  }
+
+  return { plansToSave, planIdsToSoftDelete };
+}
+
