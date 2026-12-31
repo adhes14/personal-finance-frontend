@@ -4,6 +4,7 @@ import {
   Clock,
   KeyRound,
   Shield,
+  Sparkles,
   UserCheck,
   UserX,
   Users,
@@ -151,6 +152,23 @@ export function AdminDashboardTab({
             </Tag>
           );
         })}
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/60 px-4 py-3 text-xs">
+        <div className="flex items-center gap-2 text-slate-200">
+          <Sparkles
+            className={`h-4 w-4 ${data.ai_configured ? 'text-violet-400' : 'text-slate-500'}`}
+            aria-hidden="true"
+          />
+          <span className="font-medium">
+            {data.ai_configured
+              ? t('admin.dashboard.aiConfigured')
+              : t('admin.dashboard.aiNotConfigured')}
+          </span>
+        </div>
+        <span className="text-[11px] text-slate-400">
+          {t('admin.dashboard.aiEnabledCount', { count: kpis.ai_enabled_users ?? 0 })}
+        </span>
       </div>
 
       <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">

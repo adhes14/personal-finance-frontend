@@ -5,6 +5,7 @@ import { getErrorMessage } from '../api/errors';
 import { useAuth } from '../auth/AuthContext';
 import { db } from '../db/database';
 import { saveLocalRecord } from '../db/mutations';
+import { mergeAiResultIntoForm } from '../domain/aiQuickAdd';
 import { getAccountTypeLabel, getCategoryTypeLabel } from '../domain/currencies';
 import { formatAmount, formatDecimalForInput, formatRatePreview } from '../domain/decimal';
 import {
@@ -20,7 +21,9 @@ import {
 } from '../domain/transactions';
 import type { TranslationKey } from '../i18n';
 import { useI18n } from '../i18n/I18nContext';
+import type { ParseTransactionResponse } from '../types/ai';
 import type { CategoryType } from '../types/domain';
+import { QuickAddAiBar } from './QuickAddAiBar';
 import { useQuickAdd, type QuickAddDefaultType } from './QuickAddContext';
 
 const LAST_ACCOUNT_STORAGE_KEY = 'pf_last_quick_add_account';
@@ -48,7 +51,7 @@ const TYPE_OPTIONS: Array<{
 ];
 
 export function QuickAddTransactionModal() {
-  const { user } = useAuth();
+  const { user, aiConfigured } = useAuth();
   const { t, locale } = useI18n();
   const baseCurrency = user?.base_currency ?? 'USD';
   const { isOpen, defaultType, editingTransaction, defaultDate, defaultAccountId, close } =
@@ -317,6 +320,35 @@ export function QuickAddTransactionModal() {
     }
   }
 
+  const showAiBar = !editingTransaction && Boolean(user?.ai_enabled) && aiConfigured;
+
+  function handleAiParsed(parsed: ParseTransactionResponse) {
+    const merged = mergeAiResultIntoForm(
+      {
+        type,
+        accountId,
+        toAccountId,
+        categoryId,
+        amount,
+        toAmount,
+        transactionDate,
+        note,
+      },
+      parsed,
+      activeAccounts,
+    );
+    setError(null);
+    setType(merged.type);
+    setAccountId(merged.accountId);
+    setToAccountId(merged.toAccountId);
+    setCategoryId(merged.categoryId);
+    setAmount(merged.amount);
+    setToAmount(merged.toAmount);
+    setManualFrozenRate('');
+    setTransactionDate(merged.transactionDate);
+    setNote(merged.note);
+  }
+
   return (
     <dialog
       ref={dialogRef}
@@ -355,6 +387,16 @@ export function QuickAddTransactionModal() {
         </div>
       ) : (
         <form onSubmit={handleSubmit} className="space-y-4 p-5">
+          {showAiBar && (
+            <QuickAddAiBar
+              isOpen={isOpen}
+              baseCurrency={baseCurrency}
+              accounts={activeAccounts}
+              categories={categories}
+              onParsed={handleAiParsed}
+            />
+          )}
+
           {error && (
             <div className="flex items-start gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />

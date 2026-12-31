@@ -6,6 +6,7 @@ import type {
   TemporaryPasswordResult,
   UpdateAdminUserInput,
 } from '../types/admin';
+import type { ParseTransactionRequest, ParseTransactionResponse } from '../types/ai';
 import type { AuthResponse, UserProfile } from '../types/domain';
 import type { SyncRequest, SyncResponse } from '../types/sync';
 import { ApiError } from './errors';
@@ -243,12 +244,16 @@ export const apiClient = {
   },
 
   async me(): Promise<UserProfile> {
+    const data = await this.meWithMeta();
+    return data.user;
+  },
+
+  async meWithMeta(): Promise<{ user: UserProfile; ai_configured?: boolean }> {
     const res = await authenticatedFetch('/api/v1/auth/me', { method: 'GET' });
     if (!res.ok) {
       throw new ApiError(await parseErrorMessage(res), res.status);
     }
-    const data = (await res.json()) as { user: UserProfile };
-    return data.user;
+    return (await res.json()) as { user: UserProfile; ai_configured?: boolean };
   },
 
   async updateBaseCurrency(baseCurrency: string): Promise<UserProfile> {
@@ -437,5 +442,16 @@ export const apiClient = {
       throw new ApiError(await parseErrorMessage(res), res.status);
     }
     return (await res.json()) as SyncResponse;
+  },
+
+  async parseTransactionWithAi(payload: ParseTransactionRequest): Promise<ParseTransactionResponse> {
+    const res = await authenticatedFetch('/api/v1/ai/parse-transaction', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw new ApiError(await parseErrorMessage(res), res.status);
+    }
+    return (await res.json()) as ParseTransactionResponse;
   },
 };

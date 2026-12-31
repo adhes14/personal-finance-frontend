@@ -6,6 +6,7 @@ import {
   Search,
   Shield,
   ShieldOff,
+  Sparkles,
   UserCheck,
   UserX,
 } from 'lucide-react';
@@ -38,7 +39,7 @@ function formatDate(value: string | null | undefined, locale: string, fallback: 
 }
 
 export function AdminUsersTab({ onProvisioned, onChanged }: AdminUsersTabProps) {
-  const { user: currentUser } = useAuth();
+  const { user: currentUser, refreshUser } = useAuth();
   const { t, locale } = useI18n();
   const confirm = useConfirm();
 
@@ -201,6 +202,20 @@ export function AdminUsersTab({ onProvisioned, onChanged }: AdminUsersTabProps) 
     }
   }
 
+  async function handleToggleAi(target: UserProfile) {
+    const nextAiEnabled = !target.ai_enabled;
+    try {
+      await apiClient.updateAdminUser(target.id, { ai_enabled: nextAiEnabled });
+      if (currentUser?.id === target.id) {
+        await refreshUser();
+      }
+      onChanged();
+      await load();
+    } catch (err) {
+      setError(getErrorMessage(err, t('admin.users.updateFailed')));
+    }
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -302,6 +317,12 @@ export function AdminUsersTab({ onProvisioned, onChanged }: AdminUsersTabProps) 
                             {t('admin.users.you')}
                           </span>
                         )}
+                        {u.ai_enabled && (
+                          <span className="inline-flex items-center gap-0.5 rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-medium text-violet-300 ring-1 ring-inset ring-violet-500/30">
+                            <Sparkles className="h-2.5 w-2.5" aria-hidden="true" />
+                            AI
+                          </span>
+                        )}
                       </div>
                       <div className="text-[11px] text-slate-400">{u.email}</div>
                     </td>
@@ -338,6 +359,25 @@ export function AdminUsersTab({ onProvisioned, onChanged }: AdminUsersTabProps) 
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleAi(u)}
+                          title={
+                            u.ai_enabled ? t('admin.users.disableAi') : t('admin.users.enableAi')
+                          }
+                          aria-label={
+                            u.ai_enabled ? t('admin.users.disableAi') : t('admin.users.enableAi')
+                          }
+                          aria-pressed={Boolean(u.ai_enabled)}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition ${
+                            u.ai_enabled
+                              ? 'border-violet-500/40 bg-violet-500/15 text-violet-200 hover:bg-violet-500/25'
+                              : 'border-slate-700 bg-slate-800/80 text-slate-400 hover:border-violet-500/40 hover:bg-violet-500/10 hover:text-violet-200'
+                          }`}
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                        </button>
+
                         <button
                           type="button"
                           onClick={() => openResetModal(u)}

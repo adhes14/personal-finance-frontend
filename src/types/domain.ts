@@ -23,6 +23,7 @@ export interface UserProfile {
   role: UserRole;
   is_active: boolean;
   must_change_password: boolean;
+  ai_enabled?: boolean;
   last_login_at: string | null;
   last_seen_at: string | null;
   created_at: string;
@@ -136,4 +137,5 @@ export interface AuthResponse {
   access_token: string;
   refresh_token?: string;
   user: UserProfile;
+  ai_configured?: boolean;
 }
