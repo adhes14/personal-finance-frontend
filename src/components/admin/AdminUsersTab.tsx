@@ -12,14 +12,17 @@ import {
 } from 'lucide-react';
 import { apiClient, getErrorMessage } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
-import { getCurrencyLabel } from '../../domain/currencies';
+import { FIAT_CURRENCIES, getCurrencyLabel } from '../../domain/currencies';
 import { generateTemporaryPassword, isStrongPassword } from '../../domain/passwordPolicy';
+import {
+  NATIVE_LOCALE_NAMES,
+  SUPPORTED_LOCALES,
+  type SupportedLocale,
+} from '../../i18n';
 import { useI18n } from '../../i18n/I18nContext';
 import type { TemporaryPasswordResult } from '../../types/admin';
 import type { UserProfile, UserRole } from '../../types/domain';
 import { useConfirm } from '../ConfirmDialogContext';
-
-const CURRENCIES = ['USD', 'BOB', 'EUR', 'ARS', 'CLP', 'COP', 'MXN', 'PEN', 'BRL'];
 
 interface AdminUsersTabProps {
   onProvisioned: (result: TemporaryPasswordResult, isReset: boolean) => void;
@@ -56,6 +59,7 @@ export function AdminUsersTab({ onProvisioned, onChanged }: AdminUsersTabProps) 
   const [newEmail, setNewEmail] = useState('');
   const [newFullName, setNewFullName] = useState('');
   const [newCurrency, setNewCurrency] = useState('USD');
+  const [newLocale, setNewLocale] = useState<SupportedLocale>(locale);
   const [newRole, setNewRole] = useState<UserRole>('user');
   const [newTempPassword, setNewTempPassword] = useState('');
   const [modalError, setModalError] = useState<string | null>(null);
@@ -93,6 +97,7 @@ export function AdminUsersTab({ onProvisioned, onChanged }: AdminUsersTabProps) 
     setNewEmail('');
     setNewFullName('');
     setNewCurrency('USD');
+    setNewLocale(locale);
     setNewRole('user');
     setNewTempPassword(generateTemporaryPassword());
     setModalError(null);
@@ -119,6 +124,7 @@ export function AdminUsersTab({ onProvisioned, onChanged }: AdminUsersTabProps) 
         email: newEmail.trim(),
         full_name: newFullName.trim(),
         base_currency: newCurrency,
+        locale: newLocale,
         role: newRole,
         temporary_password: newTempPassword.trim() || undefined,
       });
@@ -496,9 +502,9 @@ export function AdminUsersTab({ onProvisioned, onChanged }: AdminUsersTabProps) 
                     onChange={(e) => setNewCurrency(e.target.value)}
                     className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
                   >
-                    {CURRENCIES.map((c) => (
-                      <option key={c} value={c}>
-                        {c} — {getCurrencyLabel(c, locale)}
+                    {FIAT_CURRENCIES.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.code} — {getCurrencyLabel(c.code, locale)}
                       </option>
                     ))}
                   </select>
@@ -518,6 +524,24 @@ export function AdminUsersTab({ onProvisioned, onChanged }: AdminUsersTabProps) 
                     <option value="admin">{t('admin.role.admin')}</option>
                   </select>
                 </div>
+              </div>
+
+              <div>
+                <label htmlFor="create-locale" className="mb-1 block text-xs font-medium text-slate-300">
+                  {t('access.languageLabel')}
+                </label>
+                <select
+                  id="create-locale"
+                  value={newLocale}
+                  onChange={(e) => setNewLocale(e.target.value as SupportedLocale)}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
+                >
+                  {SUPPORTED_LOCALES.map((loc) => (
+                    <option key={loc} value={loc}>
+                      {NATIVE_LOCALE_NAMES[loc]}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div>

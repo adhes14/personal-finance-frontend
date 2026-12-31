@@ -28,7 +28,10 @@ import {
   saveLocalRecordsMultiTable,
   softDeleteTransactionsByIdsAtomically,
 } from '../db/mutations';
-import { ensureFinancingCostCategories } from '../domain/defaultCategories';
+import {
+  ensureFinancingCostCategories,
+  hasFinancingCostCategories,
+} from '../domain/defaultCategories';
 import {
   buildAnnualPlanSyncBatchForDebts,
   buildDebtDeletionWrites,
@@ -60,7 +63,7 @@ const STATUS_BADGE: Record<DebtStatus, string> = {
 
 export function DebtsPage() {
   const { user } = useAuth();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const confirm = useConfirm();
   const baseCurrency = user?.base_currency ?? 'USD';
   const currentYM = useMemo(() => getCurrentYearMonth(), []);
@@ -128,16 +131,10 @@ export function DebtsPage() {
     [accounts],
   );
 
-  const hasFinancingCategories = useMemo(() => {
-    const norm = (s: string) => s.trim().toLowerCase();
-    const parent = categories.find(
-      (c) => c.type === 'expense' && c.parent_id === null && norm(c.name) === 'financing costs',
-    );
-    if (!parent) return false;
-    const hasInt = categories.some((c) => c.parent_id === parent.id && norm(c.name) === 'loan interest');
-    const hasIns = categories.some((c) => c.parent_id === parent.id && norm(c.name) === 'debt insurance');
-    return hasInt && hasIns;
-  }, [categories]);
+  const hasFinancingCategories = useMemo(
+    () => hasFinancingCostCategories(categories),
+    [categories],
+  );
 
   const progresses = useMemo(
     () =>
@@ -298,7 +295,7 @@ export function DebtsPage() {
     if (!user) return;
     setBusy(true);
     try {
-      const res = await ensureFinancingCostCategories(user.id, categories, db);
+      const res = await ensureFinancingCostCategories(user.id, categories, db, locale);
       setNotice({
         kind: 'info',
         text:

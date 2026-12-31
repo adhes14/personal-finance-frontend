@@ -31,14 +31,14 @@ const NAV_ITEMS: Array<{
   end: boolean;
 }> = [
   { to: '/', labelKey: 'nav.dashboard', icon: LayoutDashboard, end: true },
-  { to: '/planning', labelKey: 'nav.planning', icon: CalendarRange, end: false },
-  { to: '/debts', labelKey: 'nav.debts', icon: Landmark, end: false },
-  { to: '/transactions', labelKey: 'nav.transactions', icon: ArrowLeftRight, end: false },
-  { to: '/recurring', labelKey: 'nav.recurring', icon: Repeat, end: false },
-  { to: '/reconcile', labelKey: 'nav.reconcile', icon: Scale, end: false },
+  { to: '/currencies', labelKey: 'nav.currencies', icon: Coins, end: false },
   { to: '/accounts', labelKey: 'nav.accounts', icon: Wallet, end: false },
   { to: '/categories', labelKey: 'nav.categories', icon: FolderTree, end: false },
-  { to: '/currencies', labelKey: 'nav.currencies', icon: Coins, end: false },
+  { to: '/planning', labelKey: 'nav.planning', icon: CalendarRange, end: false },
+  { to: '/recurring', labelKey: 'nav.recurring', icon: Repeat, end: false },
+  { to: '/transactions', labelKey: 'nav.transactions', icon: ArrowLeftRight, end: false },
+  { to: '/debts', labelKey: 'nav.debts', icon: Landmark, end: false },
+  { to: '/reconcile', labelKey: 'nav.reconcile', icon: Scale, end: false },
 ];
 
 export function AppLayout({ children }: { children: ReactNode }) {

@@ -21,10 +21,19 @@ export function validateDecimalInput(
   options: DecimalValidationOptions = {},
 ): string | null {
   const { allowNegative = true, allowZero = true } = options;
-  const trimmed = raw.trim().replace(/,/g, '');
-  if (!trimmed) {
+  const rawTrimmed = raw.trim();
+  if (!rawTrimmed) {
     return t('validation.invalidNumber');
   }
+
+  if (rawTrimmed.includes(',')) {
+    const validThousandsWithDot = /^-?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(rawTrimmed);
+    if (!rawTrimmed.includes('.') || !validThousandsWithDot) {
+      return t('validation.useDotForDecimals');
+    }
+  }
+
+  const trimmed = rawTrimmed.replace(/,/g, '');
 
   const pattern = allowNegative ? /^-?\d+(?:\.\d+)?$/ : /^\d+(?:\.\d+)?$/;
   if (!pattern.test(trimmed)) {

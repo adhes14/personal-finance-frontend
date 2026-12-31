@@ -1197,6 +1197,59 @@ export const en = {
   'admin.users.promoteConfirm': 'Give {{email}} full access to the System Administration section?',
   'admin.users.demoteTitle': 'Revoke administrator role?',
   'admin.users.demoteConfirm': 'Change {{email}} back to a standard user?',
+
+  // Onboarding & Initialization Enhancements
+  'validation.useDotForDecimals':
+    'Use a period (.) for decimals without thousands separators (e.g. 100.50).',
+  'categories.syncingInitialTitle': 'Syncing starter categories...',
+  'categories.syncingInitialSubtitle':
+    'Please wait a moment while your initial categories are downloaded so no duplicates are created.',
+  'quickAdd.goToAccounts': 'Create my first account',
+  'accounts.confirmInitialBalanceLabel': 'Confirm initial balance today',
+  'accounts.confirmInitialBalanceHint':
+    'Creates a starting reconciliation checkpoint (difference 0) so this account begins in green.',
+  'reconcile.quickConfirmBtn': 'Confirm balance',
+  'reconcile.quickConfirmTitle': 'Record an initial checkpoint matching the current system balance',
+  'reconcile.quickConfirmNote': 'Initial balance confirmation',
+  'reconcile.quickConfirmFailed': 'Could not confirm the balance.',
+  'reconcile.quickConfirmSuccess': 'Confirmed balance for "{{name}}" ({{balance}}).',
+  'planning.emptyYearTitle': 'No budget set for {{year}} yet',
+  'planning.emptyYearSubtitle':
+    'Start by setting a monthly default amount on your main categories (e.g. Salary, Housing, Food) instead of editing 12 cells one by one.',
+  'planning.applyFromMonthLabel': 'Apply from',
+  'planning.applyFromMonthHint':
+    'Starting mid-year? Leave earlier months empty so YTD reports are not distorted.',
+  'planning.fromCurrentMonthToDec': 'From {{month}} to Dec',
+  'planning.monthRangeAllYear': '{{month}} – December (all 12 months)',
+  'planning.monthRangeFromToDec': '{{month}} – December',
+  'planning.applyFromMonthBtn': 'Apply {{month}}–Dec',
+  'onboarding.aria': 'Getting started checklist',
+  'onboarding.title': 'Get started in 4 steps',
+  'onboarding.subtitle':
+    'Set up the basics for your personal finances. This card hides automatically once you finish.',
+  'onboarding.progress': '{{done}}/{{total}} done',
+  'onboarding.dismiss': 'Hide',
+  'onboarding.stepCurrencyTitle': 'Confirm base currency ({{base}})',
+  'onboarding.stepCurrencyDesc':
+    'Your base currency is used for totals, planning, and net worth reports.',
+  'onboarding.confirmCurrency': 'Use {{base}}',
+  'onboarding.changeCurrency': 'Change',
+  'onboarding.stepAccountsTitle': 'Create your accounts',
+  'onboarding.stepAccountsDesc':
+    'Add your bank, cash, or savings accounts with today’s real balance.',
+  'onboarding.openAccounts': 'Add account',
+  'onboarding.stepPlanningTitle': 'Set a simple monthly plan',
+  'onboarding.stepPlanningDesc':
+    'Fill a default monthly amount for your main income and expense categories.',
+  'onboarding.openPlanning': 'Open plan',
+  'onboarding.stepFirstRecordTitle': 'Log your first transaction',
+  'onboarding.stepFirstRecordDesc':
+    'Use Quick Add (+) for daily activity or confirm an account balance.',
+  'onboarding.addFirstTx': 'Add movement',
+  'onboarding.categoriesHintPrefix': 'Want to customize or review the starter setup? Visit',
+  'access.languageLabel': 'Language',
+  'access.languageHint':
+    'Used for the interface and to seed your initial categories in this language.',
 };
 
 export type TranslationKey = keyof typeof en;

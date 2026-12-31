@@ -299,6 +299,7 @@ export const apiClient = {
     fullName: string,
     baseCurrency: string,
     note: string,
+    locale?: string,
   ): Promise<{ message: string; request: AccessRequestItem }> {
     const res = await fetch(`${API_BASE_URL}/api/v1/auth/access-requests`, {
       method: 'POST',
@@ -307,6 +308,7 @@ export const apiClient = {
         email,
         full_name: fullName,
         base_currency: baseCurrency,
+        locale,
         note,
       }),
     });

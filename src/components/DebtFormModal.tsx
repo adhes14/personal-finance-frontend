@@ -62,9 +62,14 @@ export function DebtFormModal({
   onSaved,
 }: DebtFormModalProps) {
   const { user } = useAuth();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const baseCurrency = user?.base_currency ?? 'USD';
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+
+  const financingPreview = useMemo(
+    () => resolveOrBuildFinancingCostCategories(user?.id ?? '', categories, '', locale),
+    [user?.id, categories, locale],
+  );
 
   const assetAccounts = useMemo(
     () =>
@@ -288,8 +293,8 @@ export function DebtFormModal({
       let principalCategoryId: string;
       let profileRecord: DebtProfile;
 
-      // Always route interest and insurance to Financing Costs -> Loan Interest / Debt Insurance
-      const financingCats = resolveOrBuildFinancingCostCategories(user.id, categories, now);
+      // Always route interest and insurance to the stable system_key financing cost categories
+      const financingCats = resolveOrBuildFinancingCostCategories(user.id, categories, now, locale);
       for (const catRec of financingCats.created) {
         writes.push({ table: 'categories', record: catRec });
       }
@@ -798,10 +803,16 @@ export function DebtFormModal({
               <div className="rounded-lg border border-slate-800 bg-slate-900/60 px-3 py-2 text-[11px] text-slate-300">
                 <p className="font-medium text-slate-200">{t('debtForm.routingTitle')}</p>
                 <p className="mt-1 text-slate-400">
-                  {t('common.interest')} → <span className="text-amber-300">Financing Costs → Loan Interest</span>
+                  {t('common.interest')} →{' '}
+                  <span className="text-amber-300">
+                    {financingPreview.parent.name} → {financingPreview.interest.name}
+                  </span>
                 </p>
                 <p className="text-slate-400">
-                  {t('common.insurance')} → <span className="text-amber-300">Financing Costs → Debt Insurance</span>
+                  {t('common.insurance')} →{' '}
+                  <span className="text-amber-300">
+                    {financingPreview.parent.name} → {financingPreview.insurance.name}
+                  </span>
                 </p>
                 <p className="mt-1 text-[10px] text-slate-500">{t('debtForm.routingNote')}</p>
               </div>

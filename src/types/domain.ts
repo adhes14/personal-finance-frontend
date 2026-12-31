@@ -61,6 +61,7 @@ export interface Category extends SyncableRecord {
   type: CategoryType;
   sort_order: number;
   is_archived: boolean;
+  system_key?: string | null;
 }
 
 export interface AnnualPlan extends SyncableRecord {

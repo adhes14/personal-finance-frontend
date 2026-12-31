@@ -81,6 +81,20 @@ describe('annualPlan domain logic', () => {
     expect(overwriteBatch.find((p) => p.month === 6)?.planned_amount).toBe('1350.00');
   });
 
+  it('creates default entries only from startMonth through December when starting mid-year', () => {
+    const midYear = buildDefaultPlanBatch({
+      userId: 'u1',
+      categoryId: 'cat-food',
+      year: 2026,
+      amount: '400',
+      existingPlans: [],
+      startMonth: 7,
+    });
+    expect(midYear).toHaveLength(6);
+    expect(midYear.map((p) => p.month)).toEqual([7, 8, 9, 10, 11, 12]);
+    expect(midYear.every((p) => p.planned_amount === '400.00')).toBe(true);
+  });
+
   it('rolls up parent categories with children without double counting', () => {
     const categories: Category[] = [
       makeCat('inc-salary', 'Salary', 'income', null, 10),
