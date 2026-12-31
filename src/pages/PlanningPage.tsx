@@ -504,7 +504,7 @@ export function PlanningPage() {
             isSubcategory ? 'pl-8 text-slate-300' : ''
           }`}
         >
-          <span className="block truncate max-w-[180px]" title={row.category.name}>
+          <span className="block truncate" title={row.category.name}>
             {isSubcategory ? `↳ ${row.category.name}` : row.category.name}
             {row.category.is_archived && (
               <span className="ml-1 text-[9px] text-slate-500">{t('common.archivedParen')}</span>
@@ -579,17 +579,17 @@ export function PlanningPage() {
             isSubcategory ? 'pl-8 text-slate-300' : ''
           }`}
         >
-          <span className="block truncate max-w-[180px]" title={row.category.name}>
+          <span className="block truncate" title={row.category.name}>
             {isSubcategory ? `↳ ${row.category.name}` : row.category.name}
           </span>
         </th>
 
-        <td className="border-r border-slate-800/70 px-2 py-1.5 text-right whitespace-nowrap">
+        <td className="border-r border-slate-800/70 px-1 py-1.5 text-right whitespace-nowrap">
           <button
             type="button"
             onClick={() => openDefaultModal(row)}
             title={t('planning.setDefaultTitle')}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-800 bg-slate-900/80 px-2 py-1 font-mono text-[11px] text-slate-300 transition hover:border-emerald-500/40 hover:text-emerald-300"
+            className="inline-flex max-w-full items-center gap-1 rounded-md border border-slate-800 bg-slate-900/80 px-1.5 py-1 font-mono text-[11px] text-slate-300 transition hover:border-emerald-500/40 hover:text-emerald-300"
           >
             <SlidersHorizontal className="h-3 w-3 text-slate-500" />
             <span>
@@ -614,7 +614,7 @@ export function PlanningPage() {
               }`}
             >
               {isEditing ? (
-                <div className="flex items-center gap-1">
+                <div className="flex w-full min-w-0 items-center gap-0.5">
                   <input
                     type="text"
                     inputMode="decimal"
@@ -636,7 +636,7 @@ export function PlanningPage() {
                       }
                     }}
                     onBlur={() => void commitCellEdit(true)}
-                    className="w-20 rounded border border-emerald-500 bg-slate-900 px-1.5 py-0.5 text-right font-mono text-[11px] text-slate-100 outline-none"
+                    className="w-full min-w-0 rounded border border-emerald-500 bg-slate-900 px-1 py-0.5 text-right font-mono text-[11px] text-slate-100 outline-none"
                   />
                   {editingCell.isOverride && editingCell.monthlyDefault !== null && (
                     <button
@@ -648,7 +648,7 @@ export function PlanningPage() {
                       title={t('planning.resetToDefaultTitle', {
                         value: editingCell.monthlyDefault,
                       })}
-                      className="rounded p-0.5 text-amber-400 hover:bg-amber-500/15"
+                      className="shrink-0 rounded p-0.5 text-amber-400 hover:bg-amber-500/15"
                     >
                       <RotateCcw className="h-3 w-3" />
                     </button>
@@ -691,7 +691,7 @@ export function PlanningPage() {
     closeMonthTarget ?? (year === currentYear ? currentDate.getMonth() + 1 : 12);
 
   return (
-    <AppLayout>
+    <AppLayout wide>
       <div className="space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -1022,7 +1022,15 @@ export function PlanningPage() {
             aria-labelledby="annual-plan-caption"
             className="max-h-[70vh] overflow-auto"
           >
-            <table className="w-full min-w-[1160px] border-separate border-spacing-0 text-left">
+            <table className="w-full min-w-[1280px] table-fixed border-separate border-spacing-0 text-left">
+              <colgroup>
+                <col className="w-[210px] 2xl:w-[240px]" />
+                <col className="w-[96px] 2xl:w-[106px]" />
+                {monthLabelsShort.map((m) => (
+                  <col key={m} />
+                ))}
+                <col className="w-[98px] 2xl:w-[114px]" />
+              </colgroup>
               <caption id="annual-plan-caption" className="sr-only">
                 {viewMode === 'plan'
                   ? t('planning.captionPlan', { year, base: baseCurrency })
@@ -1133,6 +1141,35 @@ export function PlanningPage() {
                               if (!row.hasChildren) {
                                 return renderLeafRow(row, false);
                               }
+                              if (row.children.length === 0) {
+                                return (
+                                  <tr
+                                    key={row.category.id}
+                                    className="border-b border-slate-800/70 bg-slate-900/25"
+                                  >
+                                    <th
+                                      scope="row"
+                                      className="sticky left-0 z-10 border-r border-slate-800/80 bg-slate-950/95 px-3 py-2 text-left text-xs font-semibold text-slate-300"
+                                    >
+                                      <span className="block truncate" title={row.category.name}>
+                                        {row.category.name}
+                                      </span>
+                                    </th>
+                                    <td
+                                      colSpan={14}
+                                      className="px-3 py-2 text-[11px] text-slate-500 italic"
+                                    >
+                                      <span>{t('planning.noSubcategories')} </span>
+                                      <Link
+                                        to="/categories"
+                                        className="not-italic font-medium text-emerald-400 hover:underline"
+                                      >
+                                        {t('planning.addSubcategoryLink')}
+                                      </Link>
+                                    </td>
+                                  </tr>
+                                );
+                              }
                               const isCollapsed = collapsedParents.has(row.category.id);
                               return (
                                 <Fragment key={row.category.id}>
@@ -1151,7 +1188,7 @@ export function PlanningPage() {
                                         ) : (
                                           <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-500" />
                                         )}
-                                        <span className="truncate max-w-[165px]">
+                                        <span className="truncate" title={row.category.name}>
                                           {row.category.name}
                                         </span>
                                       </button>

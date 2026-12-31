@@ -35,12 +35,13 @@ import {
   type SurplusLineDecision,
 } from '../domain/monthlyClose';
 import {
-  buildCategorySelectOptions,
+  buildGroupedCategoryOptions,
   computeAccountBalances,
   isDualUnitTransfer,
   toDateInputValue,
 } from '../domain/transactions';
 import { useI18n } from '../i18n/I18nContext';
+import { CategoryCombobox } from './CategoryCombobox';
 import type {
   Account,
   AnnualPlan,
@@ -108,9 +109,14 @@ export function MonthlyCloseModal({
     [accounts],
   );
 
-  const savingsCategoryOptions = useMemo(
-    () => buildCategorySelectOptions(categories, 'savings'),
+  const savingsCategoryGroups = useMemo(
+    () => buildGroupedCategoryOptions(categories, 'savings'),
     [categories],
+  );
+
+  const savingsCategoryOptions = useMemo(
+    () => savingsCategoryGroups.flatMap((g) => g.options),
+    [savingsCategoryGroups],
   );
 
   const summary = useMemo(
@@ -954,18 +960,14 @@ export function MonthlyCloseModal({
                         <label htmlFor="mc-cat" className="mb-1 block text-[11px] font-medium text-slate-300">
                           {t('monthlyClose.savingsCategory')}
                         </label>
-                        <select
+                        <CategoryCombobox
                           id="mc-cat"
+                          compact
+                          groups={savingsCategoryGroups}
                           value={savingsCategoryId}
-                          onChange={(e) => setSavingsCategoryId(e.target.value)}
-                          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-slate-100 outline-none focus:border-emerald-500"
-                        >
-                          {savingsCategoryOptions.map((opt) => (
-                            <option key={opt.id} value={opt.id}>
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
+                          onChange={setSavingsCategoryId}
+                          placeholder={t('monthlyClose.savingsCategory')}
+                        />
                       </div>
                     )}
 

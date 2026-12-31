@@ -19,7 +19,6 @@ import {
 import { useAuth } from '../auth/AuthContext';
 import type { TranslationKey } from '../i18n';
 import { useI18n } from '../i18n/I18nContext';
-import { LanguageSelector } from './LanguageSelector';
 import { PwaInstallBanner } from './PwaInstallBanner';
 import { QuickAddFab } from './QuickAddFab';
 import { QuickAddTransactionModal } from './QuickAddTransactionModal';
@@ -42,7 +41,7 @@ const NAV_ITEMS: Array<{
   { to: '/reconcile', labelKey: 'nav.reconcile', icon: Scale, end: false },
 ];
 
-export function AppLayout({ children }: { children: ReactNode }) {
+export function AppLayout({ children, wide = false }: { children: ReactNode; wide?: boolean }) {
   const { user, logout, sessionExpired, sessionExpiredMessage } = useAuth();
   const { t } = useI18n();
   const navigate = useNavigate();
@@ -88,7 +87,6 @@ export function AppLayout({ children }: { children: ReactNode }) {
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
             <SyncStatusBadge />
-            <LanguageSelector compact />
             {user && (
               <NavLink
                 to="/profile"
@@ -149,7 +147,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
       </header>
 
       <main
-        className="mx-auto max-w-6xl px-4 py-6"
+        className={`mx-auto px-4 py-6 ${wide ? 'max-w-[1860px]' : 'max-w-6xl'}`}
         style={{
           paddingBottom: 'calc(6rem + env(safe-area-inset-bottom, 0px))',
           paddingLeft: 'max(1rem, env(safe-area-inset-left, 0px))',

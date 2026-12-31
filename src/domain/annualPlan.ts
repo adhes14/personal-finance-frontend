@@ -365,6 +365,17 @@ export function computeAnnualGridSummaries(
     const rows: AnnualCategoryRow[] = roots.map((root) => {
       const rawChildren = sortCats(childrenByParent.get(root.id) ?? []);
       if (rawChildren.length === 0) {
+        if (root.parent_id === null) {
+          return {
+            category: root,
+            children: [],
+            hasChildren: true,
+            monthlyDefault: null,
+            months: zeroMonths(),
+            monthPlans: Array(12).fill(undefined),
+            yearTotal: 0,
+          };
+        }
         const leaf = buildLeafRow(root, planIndex);
         for (let i = 0; i < 12; i++) monthlyTotals[i] += leaf.months[i];
         typeYearTotal += leaf.yearTotal;

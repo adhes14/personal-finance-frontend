@@ -258,8 +258,8 @@ describe('category-by-category month-end closing', () => {
     updated_at: '2026-01-01T00:00:00Z',
     deleted_at: null,
   };
-  const expUnplanned: Category = {
-    id: 'cat-unplanned',
+  const expMedicalParent: Category = {
+    id: 'cat-medical-parent',
     user_id: 'u1',
     parent_id: null,
     name: 'Medical',
@@ -270,7 +270,19 @@ describe('category-by-category month-end closing', () => {
     updated_at: '2026-01-01T00:00:00Z',
     deleted_at: null,
   };
-  const allCats = [...categories, expParent, expFood, expTransport, expUnplanned];
+  const expUnplanned: Category = {
+    id: 'cat-unplanned',
+    user_id: 'u1',
+    parent_id: 'cat-medical-parent',
+    name: 'Medical',
+    type: 'expense',
+    sort_order: 10,
+    is_archived: false,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    deleted_at: null,
+  };
+  const allCats = [...categories, expParent, expFood, expTransport, expMedicalParent, expUnplanned];
 
   const makeTx = (id: string, type: Transaction['type'], catId: string, amount: string, date: string): Transaction => ({
     id,

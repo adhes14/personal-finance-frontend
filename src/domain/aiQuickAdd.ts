@@ -40,15 +40,17 @@ export function buildAiParsePayload(params: {
       type: a.type,
       currency_unit: a.currency_unit,
     })),
-    categories: activeCategories.map((c) => {
-      const parent = c.parent_id ? categoryById.get(c.parent_id) : undefined;
-      return {
-        id: c.id,
-        name: c.name,
-        ...(parent ? { parent_name: parent.name } : {}),
-        type: c.type,
-      };
-    }),
+    categories: activeCategories
+      .filter((c) => c.parent_id !== null)
+      .map((c) => {
+        const parent = c.parent_id ? categoryById.get(c.parent_id) : undefined;
+        return {
+          id: c.id,
+          name: c.name,
+          ...(parent ? { parent_name: parent.name } : {}),
+          type: c.type,
+        };
+      }),
   };
 }
 

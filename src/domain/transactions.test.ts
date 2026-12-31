@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { Account, Category, ExchangeRate, Transaction } from '../types/domain';
 import {
+  buildGroupedCategoryOptions,
   calculateImplicitRate,
   compareTransactionsByRecency,
   computeAccountBalances,
+  formatCategoryPath,
   getTransactionBaseAmount,
   getTransactionWeekRange,
   groupTransactions,
@@ -34,11 +36,16 @@ function makeAccount(
   };
 }
 
-function makeCategory(id: string, name: string, type: Category['type']): Category {
+function makeCategory(
+  id: string,
+  name: string,
+  type: Category['type'],
+  parentId: string | null = null,
+): Category {
   return {
     id,
     user_id: 'u1',
-    parent_id: null,
+    parent_id: parentId,
     name,
     type,
     sort_order: 10,
@@ -70,14 +77,27 @@ describe('transactions domain logic', () => {
   const cardBob = makeAccount('acc-card', 'Credit Card', 'debt', 'BOB', 2, '1000.00');
   const savingsBob = makeAccount('acc-sav', 'Emergency Savings', 'savings', 'BOB', 2, '1000.00');
 
-  const catFood = makeCategory('cat-food', 'Food', 'expense');
-  const catSalary = makeCategory('cat-salary', 'Salary', 'income');
-  const catEf = makeCategory('cat-ef', 'Emergency Fund', 'savings');
-  const catDebtPay = makeCategory('cat-debt', 'Card Payment', 'debt');
+  const catFoodParent = makeCategory('cat-food-parent', 'Food', 'expense');
+  const catFood = makeCategory('cat-food', 'Food', 'expense', catFoodParent.id);
+  const catSalaryParent = makeCategory('cat-salary-parent', 'Salary', 'income');
+  const catSalary = makeCategory('cat-salary', 'Salary', 'income', catSalaryParent.id);
+  const catEfParent = makeCategory('cat-ef-parent', 'Emergency Fund', 'savings');
+  const catEf = makeCategory('cat-ef', 'Emergency Fund', 'savings', catEfParent.id);
+  const catDebtParent = makeCategory('cat-debt-parent', 'Card Payment', 'debt');
+  const catDebtPay = makeCategory('cat-debt', 'Card Payment', 'debt', catDebtParent.id);
 
   const context = {
     accounts: [bankBob, cashBob, cryptoUsdc, cardBob, savingsBob],
-    categories: [catFood, catSalary, catEf, catDebtPay],
+    categories: [
+      catFoodParent,
+      catFood,
+      catSalaryParent,
+      catSalary,
+      catEfParent,
+      catEf,
+      catDebtParent,
+      catDebtPay,
+    ],
     exchangeRates: [makeRate('USDC', 'BOB', '9.50')],
     baseCurrency: 'BOB',
   };
@@ -516,14 +536,14 @@ describe('transaction recency sorting and grouping', () => {
         userId: 'u1',
         type: 'expense',
         accountId: adaSavings.id,
-        categoryId: catFood.id,
+        categoryId: catGroceries.id,
         amount: '10',
         transactionDate: '2026-03-15',
         note: 'Fee',
       },
       {
         accounts: [bankBob, adaSavings],
-        categories: [catFood],
+        categories: [catFood, catGroceries],
         exchangeRates: indirectRates,
         baseCurrency: 'BOB',
       },
@@ -531,6 +551,46 @@ describe('transaction recency sorting and grouping', () => {
 
     expect(built.error).toBeUndefined();
     expect(built.record?.frozen_exchange_rate).toBe('5.22000000');
+  });
+
+  it('rejects parent categories and collapses homonymous formatCategoryPath labels', () => {
+    const parentEdu = makeCategory('p-edu', 'Educación', 'expense');
+    const childEdu = makeCategory('c-edu', 'Educación', 'expense', parentEdu.id);
+    const parentFood = makeCategory('p-food', 'Food', 'expense');
+    const childGroceries = makeCategory('c-groceries', 'Groceries', 'expense', parentFood.id);
+    const emptyParent = makeCategory('p-empty', 'Other', 'expense');
+
+    const cats = [parentEdu, childEdu, parentFood, childGroceries, emptyParent];
+
+    // Flat label collapses identical parent & child names
+    expect(formatCategoryPath(childEdu.id, cats)).toBe('Educación');
+    expect(formatCategoryPath(childGroceries.id, cats)).toBe('Food → Groceries');
+
+    // Grouped options contain only subcategories; empty parent is excluded
+    const groups = buildGroupedCategoryOptions(cats, 'expense');
+    expect(groups.map((g) => g.parentId)).toEqual(['p-edu', 'p-food']);
+    expect(groups[0].options.map((o) => o.id)).toEqual(['c-edu']);
+    expect(groups[0].options[0].label).toBe('Educación');
+    expect(groups[1].options.map((o) => o.id)).toEqual(['c-groceries']);
+
+    // Direct booking onto a parent category is rejected
+    const errRes = validateAndBuildTransaction(
+      {
+        userId: 'u1',
+        type: 'expense',
+        accountId: bankBob.id,
+        categoryId: parentEdu.id,
+        amount: '50',
+        transactionDate: '2026-03-15',
+      },
+      {
+        accounts: [bankBob],
+        categories: cats,
+        exchangeRates: [],
+        baseCurrency: 'BOB',
+      },
+    );
+    expect(errRes.error).toContain('subcategory');
   });
 });
 

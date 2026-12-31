@@ -232,7 +232,7 @@ export function computeAnnualComparisonGrid(
 
     const rows: ComparisonCategoryRow[] = roots.map((root) => {
       const rawChildren = sortCats(childrenByParent.get(root.id) ?? []);
-      if (rawChildren.length === 0) {
+      if (rawChildren.length === 0 && root.parent_id !== null) {
         const leaf = buildLeafComparisonRow(root, type, planIndex, executionIndex);
         for (let i = 0; i < 12; i++) {
           plannedMonthlyTotals[i] += leaf.plannedMonths[i];

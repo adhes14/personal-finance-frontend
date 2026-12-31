@@ -70,9 +70,9 @@ export const DEFAULT_CATEGORY_TAXONOMIES: Record<SupportedLocale, DefaultCategor
   en: [
     // Income
     { type: 'income', name: 'Salary & Wages', subcategories: [{ name: 'Primary Salary' }, { name: 'Bonus & Overtime' }] },
-    { type: 'income', name: 'Freelance & Business' },
+    { type: 'income', name: 'Freelance & Business', subcategories: [{ name: 'Freelance & Business' }] },
     { type: 'income', name: 'Investment Income', subcategories: [{ name: 'Dividends' }, { name: 'Interest' }] },
-    { type: 'income', name: 'Other Income' },
+    { type: 'income', name: 'Other Income', subcategories: [{ name: 'Other Income' }] },
 
     // Expense
     { type: 'expense', name: 'Housing', subcategories: [{ name: 'Rent / Mortgage' }, { name: 'Utilities' }, { name: 'Internet & Phone' }, { name: 'Maintenance' }] },
@@ -80,8 +80,8 @@ export const DEFAULT_CATEGORY_TAXONOMIES: Record<SupportedLocale, DefaultCategor
     { type: 'expense', name: 'Transportation', subcategories: [{ name: 'Fuel' }, { name: 'Public Transit' }, { name: 'Vehicle Maintenance' }] },
     { type: 'expense', name: 'Health & Wellness', subcategories: [{ name: 'Medical & Pharmacy' }, { name: 'Gym & Sports' }] },
     { type: 'expense', name: 'Personal & Lifestyle', subcategories: [{ name: 'Clothing' }, { name: 'Entertainment' }, { name: 'Subscriptions' }] },
-    { type: 'expense', name: 'Education' },
-    { type: 'expense', name: 'Taxes & Fees' },
+    { type: 'expense', name: 'Education', subcategories: [{ name: 'Education' }] },
+    { type: 'expense', name: 'Taxes & Fees', subcategories: [{ name: 'Taxes & Fees' }] },
     {
       type: 'expense',
       name: 'Financing Costs',
@@ -91,31 +91,31 @@ export const DEFAULT_CATEGORY_TAXONOMIES: Record<SupportedLocale, DefaultCategor
         { name: 'Debt Insurance', systemKey: SYSTEM_CATEGORY_KEYS.DEBT_INSURANCE },
       ],
     },
-    { type: 'expense', name: 'Other Expenses' },
+    { type: 'expense', name: 'Other Expenses', subcategories: [{ name: 'Other Expenses' }] },
 
     // Savings
-    { type: 'savings', name: 'Emergency Fund' },
+    { type: 'savings', name: 'Emergency Fund', subcategories: [{ name: 'Emergency Fund' }] },
     { type: 'savings', name: 'Short-Term Goals', subcategories: [{ name: 'Travel' }, { name: 'Major Purchases' }] },
-    { type: 'savings', name: 'General Savings' },
+    { type: 'savings', name: 'General Savings', subcategories: [{ name: 'General Savings' }] },
 
     // Investment
-    { type: 'investment', name: 'Stocks & ETFs' },
-    { type: 'investment', name: 'Crypto Assets' },
-    { type: 'investment', name: 'Fixed Income & Bonds' },
-    { type: 'investment', name: 'Real Estate & Other' },
+    { type: 'investment', name: 'Stocks & ETFs', subcategories: [{ name: 'Stocks & ETFs' }] },
+    { type: 'investment', name: 'Crypto Assets', subcategories: [{ name: 'Crypto Assets' }] },
+    { type: 'investment', name: 'Fixed Income & Bonds', subcategories: [{ name: 'Fixed Income & Bonds' }] },
+    { type: 'investment', name: 'Real Estate & Other', subcategories: [{ name: 'Real Estate & Other' }] },
 
     // Debt
-    { type: 'debt', name: 'Credit Cards' },
-    { type: 'debt', name: 'Personal Loans' },
-    { type: 'debt', name: 'Mortgage / Auto Loan' },
-    { type: 'debt', name: 'Other Debt' },
+    { type: 'debt', name: 'Credit Cards', subcategories: [{ name: 'Credit Cards' }] },
+    { type: 'debt', name: 'Personal Loans', subcategories: [{ name: 'Personal Loans' }] },
+    { type: 'debt', name: 'Mortgage / Auto Loan', subcategories: [{ name: 'Mortgage / Auto Loan' }] },
+    { type: 'debt', name: 'Other Debt', subcategories: [{ name: 'Other Debt' }] },
   ],
   'es-419': [
     // Income
     { type: 'income', name: 'Sueldo y salarios', subcategories: [{ name: 'Salario principal' }, { name: 'Bonos y horas extra' }] },
-    { type: 'income', name: 'Freelance y negocios' },
+    { type: 'income', name: 'Freelance y negocios', subcategories: [{ name: 'Freelance y negocios' }] },
     { type: 'income', name: 'Ingresos por inversiones', subcategories: [{ name: 'Dividendos' }, { name: 'Intereses' }] },
-    { type: 'income', name: 'Otros ingresos' },
+    { type: 'income', name: 'Otros ingresos', subcategories: [{ name: 'Otros ingresos' }] },
 
     // Expense
     { type: 'expense', name: 'Vivienda', subcategories: [{ name: 'Alquiler / Hipoteca' }, { name: 'Servicios básicos' }, { name: 'Internet y telefonía' }, { name: 'Mantenimiento' }] },
@@ -123,8 +123,8 @@ export const DEFAULT_CATEGORY_TAXONOMIES: Record<SupportedLocale, DefaultCategor
     { type: 'expense', name: 'Transporte', subcategories: [{ name: 'Combustible' }, { name: 'Transporte público' }, { name: 'Mantenimiento de vehículo' }] },
     { type: 'expense', name: 'Salud y bienestar', subcategories: [{ name: 'Médicos y farmacia' }, { name: 'Gimnasio y deportes' }] },
     { type: 'expense', name: 'Personal y estilo de vida', subcategories: [{ name: 'Ropa' }, { name: 'Entretenimiento' }, { name: 'Suscripciones' }] },
-    { type: 'expense', name: 'Educación' },
-    { type: 'expense', name: 'Impuestos y comisiones' },
+    { type: 'expense', name: 'Educación', subcategories: [{ name: 'Educación' }] },
+    { type: 'expense', name: 'Impuestos y comisiones', subcategories: [{ name: 'Impuestos y comisiones' }] },
     {
       type: 'expense',
       name: 'Costos financieros',
@@ -134,31 +134,31 @@ export const DEFAULT_CATEGORY_TAXONOMIES: Record<SupportedLocale, DefaultCategor
         { name: 'Seguro de desgravamen', systemKey: SYSTEM_CATEGORY_KEYS.DEBT_INSURANCE },
       ],
     },
-    { type: 'expense', name: 'Otros gastos' },
+    { type: 'expense', name: 'Otros gastos', subcategories: [{ name: 'Otros gastos' }] },
 
     // Savings
-    { type: 'savings', name: 'Fondo de emergencia' },
+    { type: 'savings', name: 'Fondo de emergencia', subcategories: [{ name: 'Fondo de emergencia' }] },
     { type: 'savings', name: 'Metas a corto plazo', subcategories: [{ name: 'Viajes' }, { name: 'Compras mayores' }] },
-    { type: 'savings', name: 'Ahorro general' },
+    { type: 'savings', name: 'Ahorro general', subcategories: [{ name: 'Ahorro general' }] },
 
     // Investment
-    { type: 'investment', name: 'Acciones y ETFs' },
-    { type: 'investment', name: 'Criptoactivos' },
-    { type: 'investment', name: 'Renta fija y bonos' },
-    { type: 'investment', name: 'Bienes raíces y otros' },
+    { type: 'investment', name: 'Acciones y ETFs', subcategories: [{ name: 'Acciones y ETFs' }] },
+    { type: 'investment', name: 'Criptoactivos', subcategories: [{ name: 'Criptoactivos' }] },
+    { type: 'investment', name: 'Renta fija y bonos', subcategories: [{ name: 'Renta fija y bonos' }] },
+    { type: 'investment', name: 'Bienes raíces y otros', subcategories: [{ name: 'Bienes raíces y otros' }] },
 
     // Debt
-    { type: 'debt', name: 'Tarjetas de crédito' },
-    { type: 'debt', name: 'Préstamos personales' },
-    { type: 'debt', name: 'Hipoteca / Crédito vehicular' },
-    { type: 'debt', name: 'Otras deudas' },
+    { type: 'debt', name: 'Tarjetas de crédito', subcategories: [{ name: 'Tarjetas de crédito' }] },
+    { type: 'debt', name: 'Préstamos personales', subcategories: [{ name: 'Préstamos personales' }] },
+    { type: 'debt', name: 'Hipoteca / Crédito vehicular', subcategories: [{ name: 'Hipoteca / Crédito vehicular' }] },
+    { type: 'debt', name: 'Otras deudas', subcategories: [{ name: 'Otras deudas' }] },
   ],
   it: [
     // Income
     { type: 'income', name: 'Stipendio e salari', subcategories: [{ name: 'Stipendio principale' }, { name: 'Bonus e straordinari' }] },
-    { type: 'income', name: 'Freelance e attività' },
+    { type: 'income', name: 'Freelance e attività', subcategories: [{ name: 'Freelance e attività' }] },
     { type: 'income', name: 'Redditi da investimenti', subcategories: [{ name: 'Dividendi' }, { name: 'Interessi' }] },
-    { type: 'income', name: 'Altre entrate' },
+    { type: 'income', name: 'Altre entrate', subcategories: [{ name: 'Altre entrate' }] },
 
     // Expense
     { type: 'expense', name: 'Casa', subcategories: [{ name: 'Affitto / Mutuo' }, { name: 'Utenze' }, { name: 'Internet e telefono' }, { name: 'Manutenzione' }] },
@@ -166,8 +166,8 @@ export const DEFAULT_CATEGORY_TAXONOMIES: Record<SupportedLocale, DefaultCategor
     { type: 'expense', name: 'Trasporti', subcategories: [{ name: 'Carburante' }, { name: 'Trasporto pubblico' }, { name: 'Manutenzione veicolo' }] },
     { type: 'expense', name: 'Salute e benessere', subcategories: [{ name: 'Medici e farmacia' }, { name: 'Palestra e sport' }] },
     { type: 'expense', name: 'Persona e tempo libero', subcategories: [{ name: 'Abbigliamento' }, { name: 'Intrattenimento' }, { name: 'Abbonamenti' }] },
-    { type: 'expense', name: 'Istruzione' },
-    { type: 'expense', name: 'Tasse e commissioni' },
+    { type: 'expense', name: 'Istruzione', subcategories: [{ name: 'Istruzione' }] },
+    { type: 'expense', name: 'Tasse e commissioni', subcategories: [{ name: 'Tasse e commissioni' }] },
     {
       type: 'expense',
       name: 'Costi di finanziamento',
@@ -177,24 +177,24 @@ export const DEFAULT_CATEGORY_TAXONOMIES: Record<SupportedLocale, DefaultCategor
         { name: 'Assicurazione sul debito', systemKey: SYSTEM_CATEGORY_KEYS.DEBT_INSURANCE },
       ],
     },
-    { type: 'expense', name: 'Altre spese' },
+    { type: 'expense', name: 'Altre spese', subcategories: [{ name: 'Altre spese' }] },
 
     // Savings
-    { type: 'savings', name: 'Fondo di emergenza' },
+    { type: 'savings', name: 'Fondo di emergenza', subcategories: [{ name: 'Fondo di emergenza' }] },
     { type: 'savings', name: 'Obiettivi a breve termine', subcategories: [{ name: 'Viaggi' }, { name: 'Grandi acquisti' }] },
-    { type: 'savings', name: 'Risparmi generali' },
+    { type: 'savings', name: 'Risparmi generali', subcategories: [{ name: 'Risparmi generali' }] },
 
     // Investment
-    { type: 'investment', name: 'Azioni ed ETF' },
-    { type: 'investment', name: 'Criptoasset' },
-    { type: 'investment', name: 'Reddito fisso e obbligazioni' },
-    { type: 'investment', name: 'Immobili e altro' },
+    { type: 'investment', name: 'Azioni ed ETF', subcategories: [{ name: 'Azioni ed ETF' }] },
+    { type: 'investment', name: 'Criptoasset', subcategories: [{ name: 'Criptoasset' }] },
+    { type: 'investment', name: 'Reddito fisso e obbligazioni', subcategories: [{ name: 'Reddito fisso e obbligazioni' }] },
+    { type: 'investment', name: 'Immobili e altro', subcategories: [{ name: 'Immobili e altro' }] },
 
     // Debt
-    { type: 'debt', name: 'Carte di credito' },
-    { type: 'debt', name: 'Prestiti personali' },
-    { type: 'debt', name: 'Mutuo / Prestito auto' },
-    { type: 'debt', name: 'Altri debiti' },
+    { type: 'debt', name: 'Carte di credito', subcategories: [{ name: 'Carte di credito' }] },
+    { type: 'debt', name: 'Prestiti personali', subcategories: [{ name: 'Prestiti personali' }] },
+    { type: 'debt', name: 'Mutuo / Prestito auto', subcategories: [{ name: 'Mutuo / Prestito auto' }] },
+    { type: 'debt', name: 'Altri debiti', subcategories: [{ name: 'Altri debiti' }] },
   ],
 };
 

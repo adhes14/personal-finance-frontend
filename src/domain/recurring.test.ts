@@ -21,10 +21,23 @@ describe('recurring domain logic', () => {
     deleted_at: null,
   };
 
+  const housingParent: Category = {
+    id: 'cat-housing',
+    user_id: 'u1',
+    parent_id: null,
+    name: 'Housing',
+    type: 'expense',
+    sort_order: 10,
+    is_archived: false,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    deleted_at: null,
+  };
+
   const rentCat: Category = {
     id: 'cat-rent',
     user_id: 'u1',
-    parent_id: null,
+    parent_id: housingParent.id,
     name: 'Rent',
     type: 'expense',
     sort_order: 10,
@@ -70,7 +83,7 @@ describe('recurring domain logic', () => {
       ],
       {
         accounts: [bank],
-        categories: [rentCat],
+        categories: [housingParent, rentCat],
         exchangeRates: [],
         baseCurrency: 'USD',
       },

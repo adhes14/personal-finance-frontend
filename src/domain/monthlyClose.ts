@@ -536,11 +536,12 @@ export function buildMonthlyCloseBudgetReview(
   const lines: MonthlyCloseBudgetLine[] = [];
   for (const cat of activeCats) {
     if (cat.type !== 'expense') continue;
+    // Parent categories are pure groupers; only subcategories are reviewable budget lines.
+    if (cat.parent_id === null) continue;
     const isParentWithChildren = parentIdsWithChildren.has(cat.id);
     const planned = plannedByCat.get(cat.id) ?? 0;
     const actual = actualByCat.get(cat.id) ?? 0;
 
-    // Skip parent containers unless transactions/plan were booked directly onto the parent itself.
     if (isParentWithChildren && planned <= EPSILON && actual <= EPSILON) continue;
     if (planned <= EPSILON && actual <= EPSILON) continue;
 
