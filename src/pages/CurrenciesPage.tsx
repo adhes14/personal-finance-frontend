@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   AlertTriangle,
@@ -30,6 +30,7 @@ import { useSync } from '../sync/SyncContext';
 import type { ExchangeRate } from '../types/domain';
 
 const CUSTOM_BASE_OPTION = '__CUSTOM__';
+const CUSTOM_UNIT_OPTION = '__CUSTOM__';
 
 function todayDateInputValue(): string {
   return new Date().toISOString().slice(0, 10);
@@ -40,6 +41,7 @@ export function CurrenciesPage() {
   const { isOnline } = useSync();
   const { t, locale, intlLocale } = useI18n();
   const confirm = useConfirm();
+  const fromSelectRef = useRef<HTMLSelectElement | null>(null);
 
   const currentBase = user?.base_currency ?? 'USD';
   const isBasePreset = FIAT_CURRENCIES.some((c) => c.code === currentBase.toUpperCase());
@@ -49,14 +51,32 @@ export function CurrenciesPage() {
   const [baseSaving, setBaseSaving] = useState(false);
   const [baseFeedback, setBaseFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
 
+  const defaultFromCode = currentBase.toUpperCase() === 'USD' ? 'BOB' : 'USD';
   const [editingRate, setEditingRate] = useState<ExchangeRate | null>(null);
-  const [fromUnit, setFromUnit] = useState('USD');
-  const [toUnit, setToUnit] = useState(currentBase);
+  const [fromPreset, setFromPreset] = useState<string>(
+    ALL_CURRENCY_PRESETS.some((p) => p.code === defaultFromCode) ? defaultFromCode : CUSTOM_UNIT_OPTION,
+  );
+  const [customFrom, setCustomFrom] = useState<string>(
+    ALL_CURRENCY_PRESETS.some((p) => p.code === defaultFromCode) ? '' : defaultFromCode,
+  );
+  const [toPreset, setToPreset] = useState<string>(
+    ALL_CURRENCY_PRESETS.some((p) => p.code === currentBase.toUpperCase())
+      ? currentBase.toUpperCase()
+      : CUSTOM_UNIT_OPTION,
+  );
+  const [customTo, setCustomTo] = useState<string>(
+    ALL_CURRENCY_PRESETS.some((p) => p.code === currentBase.toUpperCase())
+      ? ''
+      : currentBase.toUpperCase(),
+  );
   const [rateValue, setRateValue] = useState('');
   const [effectiveDate, setEffectiveDate] = useState(todayDateInputValue());
   const [rateError, setRateError] = useState<string | null>(null);
   const [rateNotice, setRateNotice] = useState<string | null>(null);
   const [rateSaving, setRateSaving] = useState(false);
+
+  const fromUnit = (fromPreset === CUSTOM_UNIT_OPTION ? customFrom : fromPreset).trim().toUpperCase();
+  const toUnit = (toPreset === CUSTOM_UNIT_OPTION ? customTo : toPreset).trim().toUpperCase();
 
   const accounts = useLiveQuery(
     () => db.accounts.filter((a) => a.deleted_at === null && !a.is_archived).toArray(),
@@ -94,13 +114,56 @@ export function CurrenciesPage() {
       }));
   }, [accounts, currentBase, exchangeRates]);
 
-  const unitSuggestions = useMemo(() => {
+  const customAccountUnits = useMemo(() => {
+    const presetSet = new Set(ALL_CURRENCY_PRESETS.map((p) => p.code));
     const set = new Set<string>();
-    for (const p of ALL_CURRENCY_PRESETS) set.add(p.code);
-    for (const a of accounts) set.add(a.currency_unit.toUpperCase());
-    set.add(currentBase.toUpperCase());
+    for (const a of accounts) {
+      const u = a.currency_unit.toUpperCase();
+      if (u && !presetSet.has(u)) set.add(u);
+    }
+    const baseUpper = currentBase.toUpperCase();
+    if (baseUpper && !presetSet.has(baseUpper)) set.add(baseUpper);
     return Array.from(set).sort();
   }, [accounts, currentBase]);
+
+  const knownOptionCodes = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of ALL_CURRENCY_PRESETS) set.add(p.code);
+    for (const u of customAccountUnits) set.add(u);
+    return set;
+  }, [customAccountUnits]);
+
+  function applyUnitToFrom(code: string) {
+    const upper = code.trim().toUpperCase();
+    if (knownOptionCodes.has(upper)) {
+      setFromPreset(upper);
+      setCustomFrom('');
+    } else {
+      setFromPreset(CUSTOM_UNIT_OPTION);
+      setCustomFrom(upper);
+    }
+  }
+
+  function applyUnitToTo(code: string) {
+    const upper = code.trim().toUpperCase();
+    if (knownOptionCodes.has(upper)) {
+      setToPreset(upper);
+      setCustomTo('');
+    } else {
+      setToPreset(CUSTOM_UNIT_OPTION);
+      setCustomTo(upper);
+    }
+  }
+
+  function handleSwapUnits() {
+    const prevFromPreset = fromPreset;
+    const prevCustomFrom = customFrom;
+    setFromPreset(toPreset);
+    setCustomFrom(customTo);
+    setToPreset(prevFromPreset);
+    setCustomTo(prevCustomFrom);
+    setRateError(null);
+  }
 
   async function handleSaveBaseCurrency(e: FormEvent) {
     e.preventDefault();
@@ -129,28 +192,32 @@ export function CurrenciesPage() {
     }
   }
 
-  function resetRateForm() {
+  function resetRateForm(focus = false) {
     setEditingRate(null);
-    setFromUnit(activeForeignUnits[0]?.unit ?? (currentBase === 'USD' ? 'BOB' : 'USD'));
-    setToUnit(currentBase);
+    applyUnitToFrom(activeForeignUnits[0]?.unit ?? (currentBase === 'USD' ? 'BOB' : 'USD'));
+    applyUnitToTo(currentBase);
     setRateValue('');
     setEffectiveDate(todayDateInputValue());
     setRateError(null);
+    if (focus) {
+      setTimeout(() => fromSelectRef.current?.focus(), 0);
+    }
   }
 
   function prefillRateForUnit(unit: string) {
     setEditingRate(null);
-    setFromUnit(unit);
-    setToUnit(currentBase);
+    applyUnitToFrom(unit);
+    applyUnitToTo(currentBase);
     setRateValue('');
     setEffectiveDate(todayDateInputValue());
     setRateError(null);
+    setTimeout(() => fromSelectRef.current?.focus(), 0);
   }
 
   function startEditRate(rate: ExchangeRate) {
     setEditingRate(rate);
-    setFromUnit(rate.from_unit.toUpperCase());
-    setToUnit(rate.to_unit.toUpperCase());
+    applyUnitToFrom(rate.from_unit);
+    applyUnitToTo(rate.to_unit);
     setRateValue(formatDecimalForInput(rate.rate, 8));
     setEffectiveDate(rate.effective_date.slice(0, 10));
     setRateError(null);
@@ -162,8 +229,8 @@ export function CurrenciesPage() {
     setRateError(null);
     setRateNotice(null);
 
-    const from = fromUnit.trim().toUpperCase();
-    const to = toUnit.trim().toUpperCase();
+    const from = fromUnit;
+    const to = toUnit;
 
     if (!/^[A-Z0-9_-]{2,10}$/.test(from) || !/^[A-Z0-9_-]{2,10}$/.test(to)) {
       setRateError(t('currencies.errPairFormat'));
@@ -417,47 +484,147 @@ export function CurrenciesPage() {
               </div>
             )}
 
-            <datalist id="unit-suggestions">
-              {unitSuggestions.map((u) => (
-                <option key={u} value={u} />
-              ))}
-            </datalist>
-
             <form onSubmit={handleSaveRate} className="mt-4 space-y-3">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-2">
                 <div>
-                  <label htmlFor="rate-from" className="mb-1 block text-xs font-medium text-slate-300">
+                  <label htmlFor="rate-from-preset" className="mb-1 block text-xs font-medium text-slate-300">
                     {t('currencies.fromUnit')}
                   </label>
-                  <input
-                    id="rate-from"
-                    type="text"
-                    list="unit-suggestions"
-                    required
-                    maxLength={10}
-                    value={fromUnit}
-                    onChange={(e) => setFromUnit(e.target.value.toUpperCase())}
-                    placeholder="USD"
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm uppercase text-slate-100 outline-none focus:border-emerald-500"
-                  />
+                  <select
+                    ref={fromSelectRef}
+                    id="rate-from-preset"
+                    value={fromPreset}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setFromPreset(val);
+                      if (val !== CUSTOM_UNIT_OPTION) setCustomFrom('');
+                      setRateError(null);
+                    }}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
+                  >
+                    {customAccountUnits.length > 0 && (
+                      <optgroup label={t('currencies.accountUnitsGroup')}>
+                        {customAccountUnits.map((u) => (
+                          <option key={`from-acc-${u}`} value={u}>
+                            {u}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    <optgroup label={t('currencies.fiatGroup')}>
+                      {ALL_CURRENCY_PRESETS.filter((c) => c.kind === 'fiat').map((c) => (
+                        <option key={`from-fiat-${c.code}`} value={c.code}>
+                          {c.code} — {getCurrencyLabel(c.code, locale)}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label={t('currencies.assetsGroup')}>
+                      {ALL_CURRENCY_PRESETS.filter((c) => c.kind === 'asset').map((c) => (
+                        <option key={`from-asset-${c.code}`} value={c.code}>
+                          {c.code} — {getCurrencyLabel(c.code, locale)}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <option value={CUSTOM_UNIT_OPTION}>{t('currencies.customUnitOption')}</option>
+                  </select>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={handleSwapUnits}
+                  title={t('currencies.swapUnits')}
+                  aria-label={t('currencies.swapUnits')}
+                  className="mb-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-700 bg-slate-950 text-slate-300 transition hover:border-emerald-500/50 hover:bg-slate-800 hover:text-emerald-300"
+                >
+                  <ArrowRightLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+
                 <div>
-                  <label htmlFor="rate-to" className="mb-1 block text-xs font-medium text-slate-300">
+                  <label htmlFor="rate-to-preset" className="mb-1 block text-xs font-medium text-slate-300">
                     {t('currencies.toUnit')}
                   </label>
-                  <input
-                    id="rate-to"
-                    type="text"
-                    list="unit-suggestions"
-                    required
-                    maxLength={10}
-                    value={toUnit}
-                    onChange={(e) => setToUnit(e.target.value.toUpperCase())}
-                    placeholder={currentBase}
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm uppercase text-slate-100 outline-none focus:border-emerald-500"
-                  />
+                  <select
+                    id="rate-to-preset"
+                    value={toPreset}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setToPreset(val);
+                      if (val !== CUSTOM_UNIT_OPTION) setCustomTo('');
+                      setRateError(null);
+                    }}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
+                  >
+                    {customAccountUnits.length > 0 && (
+                      <optgroup label={t('currencies.accountUnitsGroup')}>
+                        {customAccountUnits.map((u) => (
+                          <option key={`to-acc-${u}`} value={u}>
+                            {u}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    <optgroup label={t('currencies.fiatGroup')}>
+                      {ALL_CURRENCY_PRESETS.filter((c) => c.kind === 'fiat').map((c) => (
+                        <option key={`to-fiat-${c.code}`} value={c.code}>
+                          {c.code} — {getCurrencyLabel(c.code, locale)}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label={t('currencies.assetsGroup')}>
+                      {ALL_CURRENCY_PRESETS.filter((c) => c.kind === 'asset').map((c) => (
+                        <option key={`to-asset-${c.code}`} value={c.code}>
+                          {c.code} — {getCurrencyLabel(c.code, locale)}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <option value={CUSTOM_UNIT_OPTION}>{t('currencies.customUnitOption')}</option>
+                  </select>
                 </div>
               </div>
+
+              {(fromPreset === CUSTOM_UNIT_OPTION || toPreset === CUSTOM_UNIT_OPTION) && (
+                <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-800 bg-slate-950/50 p-3">
+                  {fromPreset === CUSTOM_UNIT_OPTION ? (
+                    <div>
+                      <label htmlFor="rate-from-custom" className="mb-1 block text-[11px] font-medium text-slate-300">
+                        {t('currencies.customFromLabel')}
+                      </label>
+                      <input
+                        id="rate-from-custom"
+                        type="text"
+                        required
+                        maxLength={10}
+                        value={customFrom}
+                        onChange={(e) => setCustomFrom(e.target.value.toUpperCase())}
+                        placeholder="USDT"
+                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs uppercase text-slate-100 outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                  ) : (
+                    <div />
+                  )}
+                  {toPreset === CUSTOM_UNIT_OPTION ? (
+                    <div>
+                      <label htmlFor="rate-to-custom" className="mb-1 block text-[11px] font-medium text-slate-300">
+                        {t('currencies.customToLabel')}
+                      </label>
+                      <input
+                        id="rate-to-custom"
+                        type="text"
+                        required
+                        maxLength={10}
+                        value={customTo}
+                        onChange={(e) => setCustomTo(e.target.value.toUpperCase())}
+                        placeholder="NVDA"
+                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs uppercase text-slate-100 outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                  ) : (
+                    <div />
+                  )}
+                  <p className="col-span-2 text-[10px] text-slate-500">{t('currencies.customCodeHint')}</p>
+                </div>
+              )}
 
               <div>
                 <label htmlFor="rate-value" className="mb-1 block text-xs font-medium text-slate-300">
@@ -492,10 +659,10 @@ export function CurrenciesPage() {
               {hasValidPreview && (
                 <div className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-300">
                   <p className="font-mono">
-                    1 {fromUnit.toUpperCase()} = {formatRatePreview(previewRateNum)} {toUnit.toUpperCase()}
+                    1 {fromUnit} = {formatRatePreview(previewRateNum)} {toUnit}
                   </p>
                   <p className="mt-0.5 font-mono text-[11px] text-slate-500">
-                    1 {toUnit.toUpperCase()} = {formatRatePreview(1 / previewRateNum)} {fromUnit.toUpperCase()}
+                    1 {toUnit} = {formatRatePreview(1 / previewRateNum)} {fromUnit}
                   </p>
                 </div>
               )}
@@ -516,7 +683,7 @@ export function CurrenciesPage() {
                 {editingRate && (
                   <button
                     type="button"
-                    onClick={resetRateForm}
+                    onClick={() => resetRateForm()}
                     className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
                   >
                     {t('common.cancel')}
@@ -527,10 +694,18 @@ export function CurrenciesPage() {
           </div>
 
           <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 lg:col-span-3">
-            <div className="mb-3 flex items-center justify-between gap-2">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-slate-100">
                 {t('currencies.savedRatesTitle', { count: sortedRates.length })}
               </h3>
+              <button
+                type="button"
+                onClick={() => resetRateForm(true)}
+                className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/20"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                {t('currencies.newPairButton')}
+              </button>
             </div>
 
             {rateNotice && (

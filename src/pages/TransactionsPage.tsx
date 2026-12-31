@@ -99,12 +99,24 @@ export function TransactionsPage() {
     [],
     [],
   );
+  const annualPlans = useLiveQuery(
+    () => db.annualPlans.filter((p) => p.deleted_at === null).toArray(),
+    [],
+    [],
+  );
+  const monthlyClosings = useLiveQuery(
+    () => db.monthlyClosings.filter((c) => c.deleted_at === null).toArray(),
+    [],
+    [],
+  );
 
   const closesForYear = useMemo(
     () => indexMonthlyClosesForYear(transactions, selectedYM.year),
     [transactions, selectedYM.year],
   );
-  const isSelectedMonthClosed = (closesForYear.get(selectedYM.month)?.length ?? 0) > 0;
+  const isSelectedMonthClosed =
+    monthlyClosings.some((c) => c.year === selectedYM.year && c.month === selectedYM.month) ||
+    (closesForYear.get(selectedYM.month)?.length ?? 0) > 0;
 
   const accountById = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
 
@@ -750,8 +762,10 @@ export function TransactionsPage() {
         month={selectedYM.month}
         accounts={accounts}
         categories={categories}
+        annualPlans={annualPlans}
         transactions={transactions}
         exchangeRates={exchangeRates}
+        monthlyClosings={monthlyClosings}
         onClose={() => setCloseModalOpen(false)}
         onSaved={(msg) => setNotice(msg)}
       />

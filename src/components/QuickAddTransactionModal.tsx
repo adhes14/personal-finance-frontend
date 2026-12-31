@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { AlertTriangle, ArrowLeftRight, Info, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeftRight, Info, RefreshCw, Sparkles, X } from 'lucide-react';
 import { getErrorMessage } from '../api/errors';
 import { useAuth } from '../auth/AuthContext';
 import { db } from '../db/database';
@@ -52,12 +52,14 @@ const TYPE_OPTIONS: Array<{
 ];
 
 export function QuickAddTransactionModal() {
-  const { user, aiConfigured } = useAuth();
+  const { user, aiConfigured, aiStatus, aiStatusError, refreshUser, updateAIRemainingToday } = useAuth();
   const { t, locale } = useI18n();
   const navigate = useNavigate();
   const baseCurrency = user?.base_currency ?? 'USD';
   const { isOpen, defaultType, editingTransaction, defaultDate, defaultAccountId, close } =
     useQuickAdd();
+  const [checkingAi, setCheckingAi] = useState(false);
+  const [aiCheckError, setAiCheckError] = useState<string | null>(null);
 
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const amountInputRef = useRef<HTMLInputElement | null>(null);
@@ -322,7 +324,31 @@ export function QuickAddTransactionModal() {
     }
   }
 
-  const showAiBar = !editingTransaction && Boolean(user?.ai_enabled) && aiConfigured;
+  const isCreateWithAiPermission = !editingTransaction && Boolean(user?.ai_enabled);
+  const aiUnavailableReason: 'server_not_configured' | 'daily_limit_reached' | 'status_error' | null =
+    !isCreateWithAiPermission
+      ? null
+      : !aiConfigured || aiStatus?.reason === 'server_not_configured'
+        ? 'server_not_configured'
+        : aiStatus?.reason === 'daily_limit_reached'
+          ? 'daily_limit_reached'
+          : aiCheckError
+            ? 'status_error'
+            : null;
+  const showAiBar = isCreateWithAiPermission && !aiUnavailableReason;
+
+  async function handleRecheckAi() {
+    if (checkingAi || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
+    setCheckingAi(true);
+    setAiCheckError(null);
+    try {
+      await refreshUser();
+    } catch (err) {
+      setAiCheckError(getErrorMessage(err, t('quickAdd.ai.statusCheckFailed')));
+    } finally {
+      setCheckingAi(false);
+    }
+  }
 
   function handleAiParsed(parsed: ParseTransactionResponse) {
     const merged = mergeAiResultIntoForm(
@@ -407,8 +433,46 @@ export function QuickAddTransactionModal() {
               baseCurrency={baseCurrency}
               accounts={activeAccounts}
               categories={categories}
+              remainingToday={aiStatus?.remaining_today}
+              dailyLimit={aiStatus?.daily_limit}
+              onQuotaChange={updateAIRemainingToday}
               onParsed={handleAiParsed}
             />
+          )}
+
+          {isCreateWithAiPermission && aiUnavailableReason && (
+            <div
+              role="status"
+              className="flex items-start justify-between gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-200"
+            >
+              <div className="flex items-start gap-2">
+                <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
+                <div className="space-y-0.5">
+                  <p className="font-medium text-amber-100">{t('quickAdd.ai.unavailableTitle')}</p>
+                  <p className="text-[11px] text-amber-200/90">
+                    {aiUnavailableReason === 'server_not_configured'
+                      ? t('quickAdd.ai.unavailableServerConfig')
+                      : aiUnavailableReason === 'daily_limit_reached'
+                        ? t('quickAdd.ai.unavailableDailyLimit')
+                        : aiCheckError || aiStatusError || t('quickAdd.ai.statusCheckFailed')}
+                  </p>
+                  {aiCheckError && aiUnavailableReason !== 'status_error' && (
+                    <p className="text-[11px] text-rose-300">{aiCheckError}</p>
+                  )}
+                </div>
+              </div>
+              {typeof navigator !== 'undefined' && navigator.onLine && (
+                <button
+                  type="button"
+                  onClick={() => void handleRecheckAi()}
+                  disabled={checkingAi}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-500/10 px-2 py-1 text-[11px] font-medium text-amber-100 transition hover:bg-amber-500/20 disabled:opacity-60"
+                >
+                  <RefreshCw className={`h-3 w-3 ${checkingAi ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  {t('quickAdd.ai.recheck')}
+                </button>
+              )}
+            </div>
           )}
 
           {error && (

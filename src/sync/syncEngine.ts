@@ -22,6 +22,7 @@ const TABLE_TO_PAYLOAD_KEY: Record<DomainTableName, keyof SyncPayload> = {
   debtProfiles: 'debt_profiles',
   recurringTemplates: 'recurring_templates',
   reconciliationCheckpoints: 'reconciliation_checkpoints',
+  monthlyClosings: 'monthly_closings',
 };
 
 const PAYLOAD_KEY_TO_TABLE: Array<[keyof SyncPayload, DomainTableName]> = [
@@ -33,6 +34,7 @@ const PAYLOAD_KEY_TO_TABLE: Array<[keyof SyncPayload, DomainTableName]> = [
   ['debt_profiles', 'debtProfiles'],
   ['recurring_templates', 'recurringTemplates'],
   ['reconciliation_checkpoints', 'reconciliationCheckpoints'],
+  ['monthly_closings', 'monthlyClosings'],
 ];
 
 export type SyncTransport = (req: SyncRequest) => Promise<SyncResponse>;

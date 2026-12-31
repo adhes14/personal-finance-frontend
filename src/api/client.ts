@@ -7,7 +7,7 @@ import type {
   UpdateAdminUserInput,
 } from '../types/admin';
 import type { ParseTransactionRequest, ParseTransactionResponse } from '../types/ai';
-import type { AuthResponse, UserProfile } from '../types/domain';
+import type { AIStatus, AuthResponse, UserProfile } from '../types/domain';
 import type { SyncRequest, SyncResponse } from '../types/sync';
 import { ApiError } from './errors';
 
@@ -248,12 +248,12 @@ export const apiClient = {
     return data.user;
   },
 
-  async meWithMeta(): Promise<{ user: UserProfile; ai_configured?: boolean }> {
+  async meWithMeta(): Promise<{ user: UserProfile; ai_configured?: boolean; ai_status?: AIStatus }> {
     const res = await authenticatedFetch('/api/v1/auth/me', { method: 'GET' });
     if (!res.ok) {
       throw new ApiError(await parseErrorMessage(res), res.status);
     }
-    return (await res.json()) as { user: UserProfile; ai_configured?: boolean };
+    return (await res.json()) as { user: UserProfile; ai_configured?: boolean; ai_status?: AIStatus };
   },
 
   async updateBaseCurrency(baseCurrency: string): Promise<UserProfile> {
