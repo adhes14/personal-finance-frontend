@@ -578,6 +578,11 @@ export function WorkspaceHomePage() {
                 debt: formatAmount(kpis.totalDebt, 0),
               })}
             </p>
+            <p className="mt-0.5 font-mono text-[11px] text-emerald-300/90">
+              {t('dashboard.liquidSavingsInline', {
+                value: formatAmount(kpis.liquidSavingsTotal, 2, baseCurrency),
+              })}
+            </p>
           </div>
 
           <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
@@ -619,24 +624,23 @@ export function WorkspaceHomePage() {
           </div>
 
           <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
-            <p className="text-xs text-slate-400">{t('dashboard.netBalanceCard')}</p>
+            <p className="text-xs text-slate-400">{t('dashboard.realResultCard')}</p>
             <p
               className={`mt-1.5 font-mono text-xl font-semibold ${
-                kpis.netBalanceActual >= 0 ? 'text-sky-300' : 'text-rose-300'
+                kpis.netCashflowActual >= 0 ? 'text-emerald-300' : 'text-rose-300'
               }`}
             >
-              {formatAmount(kpis.netBalanceActual, 2, baseCurrency)}
+              {kpis.netCashflowActual > 0 ? '+' : ''}
+              {formatAmount(kpis.netCashflowActual, 2, baseCurrency)}
             </p>
-            <p className="mt-1 font-mono text-[11px] text-slate-500">
-              {t('dashboard.afterAlloc')}{' '}
-              <span
-                className={
-                  kpis.cashflowAfterAllocationsActual >= 0 ? 'text-emerald-300' : 'text-amber-300'
-                }
-              >
-                {formatAmount(kpis.cashflowAfterAllocationsActual, 2, baseCurrency)}
-              </span>{' '}
-              · {t('dashboard.planValue', { value: formatAmount(kpis.cashflowAfterAllocationsPlanned, 2) })}
+            <p className="mt-1 font-mono text-[11px] text-slate-400">
+              {t('dashboard.opAndCapShort', {
+                op: `${kpis.operatingNetActual >= 0 ? '+' : ''}${formatAmount(kpis.operatingNetActual, 0)}`,
+                cap: `${kpis.capitalNetActual >= 0 ? '+' : ''}${formatAmount(kpis.capitalNetActual, 0)}`,
+              })}
+            </p>
+            <p className="mt-0.5 font-mono text-[11px] text-slate-500">
+              {t('dashboard.planValue', { value: formatAmount(kpis.netCashflowPlanned, 2, baseCurrency) })}
             </p>
           </div>
         </section>

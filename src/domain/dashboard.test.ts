@@ -252,8 +252,13 @@ describe('dashboard domain', () => {
     // 50 USD * frozen 7.00 + 900 BOB = 1250 BOB (proves historical rate immutability & adjustment exclusion)
     expect(ytd.kpis.expenseActual).toBe(1250);
     expect(ytd.kpis.netBalanceActual).toBe(3950);
+    // bank-bob -> bank-usd (savings) is liquid-to-liquid neutral; bank-bob -> debt-bob (100) is a real debt outflow
     expect(ytd.kpis.savingsPlanned).toBe(1000);
-    expect(ytd.kpis.savingsActual).toBe(400);
+    expect(ytd.kpis.savingsActual).toBe(0);
+    expect(ytd.kpis.debtOutflowsActual).toBe(100);
+    expect(ytd.kpis.capitalNetActual).toBe(-100);
+    expect(ytd.kpis.netCashflowActual).toBe(3850);
+    expect(ytd.kpis.liquidSavingsTotal).toBeCloseTo(6050, 2); // 5050 BOB + 100 USD * 10
 
     // Parent Food row rolls up Groceries child without double-counting
     expect(ytd.executionByType.expense.rows).toHaveLength(1);

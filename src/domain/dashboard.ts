@@ -10,21 +10,31 @@ import type {
 } from '../types/domain';
 import { t } from '../i18n';
 import { buildAnnualPlanIndex, getMonthLabelsShort } from './annualPlan';
-import { computeDebtProgress } from './debts';
+import {
+  classifyLiquidCashflow,
+  computeCurrentLiquidSavingsBase,
+  computePeriodLiquidCashflow,
+} from './cashflow';
+import { computeDebtProgress, computePlannedDisbursementsByMonth } from './debts';
 import { convertToBaseCurrency } from './decimal';
 import {
   getLatestCheckpointByAccount,
   getReconciliationHealth,
   type ReconciliationHealthInfo,
 } from './reconciliation';
-import { computeAccountBalances, getTransactionBaseAmount, getTransactionYearMonth, toDateInputValue } from './transactions';
+import {
+  computeAccountBalances,
+  getTransactionBaseAmount,
+  getTransactionYearMonth,
+  toDateInputValue,
+} from './transactions';
 
 export type DashboardPeriodMode = 'current_month' | 'specific_month' | 'ytd';
 
 export interface DashboardPeriod {
   mode: DashboardPeriodMode;
   year: number;
-  month: number; // 1..12 (used as target month in month modes, or ignored/capped in ytd)
+  month: number; // 1..12
 }
 
 export type TrafficLight = 'green' | 'yellow' | 'red' | 'neutral';
@@ -101,17 +111,34 @@ export interface DashboardKpis {
   netWorth: number;
   totalAssets: number;
   totalDebt: number;
+  /** Current Accumulated Liquid Savings (Cash + Bank/Savings in base currency) */
+  liquidSavingsTotal: number;
   missingRateUnits: string[];
   incomeActual: number;
   incomePlanned: number;
   expenseActual: number;
   expensePlanned: number;
-  netBalanceActual: number; // incomeActual - expenseActual
-  netBalancePlanned: number; // incomePlanned - expensePlanned
-  allocationsActual: number; // savings + investment + debt goal transfers
-  allocationsPlanned: number;
-  cashflowAfterAllocationsActual: number; // incomeActual - expenseActual - allocationsActual
-  cashflowAfterAllocationsPlanned: number; // incomePlanned - expensePlanned - allocationsPlanned
+  operatingNetActual: number;
+  operatingNetPlanned: number;
+  capitalNetActual: number;
+  capitalNetPlanned: number;
+  netCashflowActual: number; // operatingNetActual + capitalNetActual
+  netCashflowPlanned: number; // operatingNetPlanned + capitalNetPlanned
+  debtInflowsActual: number;
+  debtInflowsPlanned: number;
+  debtOutflowsActual: number;
+  debtOutflowsPlanned: number;
+  investmentInflowsActual: number;
+  investmentInflowsPlanned: number;
+  investmentOutflowsActual: number;
+  investmentOutflowsPlanned: number;
+  // Backward-compatible aliases kept aligned with the new model
+  netBalanceActual: number; // operatingNetActual (incomeActual - expenseActual)
+  netBalancePlanned: number; // operatingNetPlanned
+  allocationsActual: number; // investmentOutflowsActual + debtOutflowsActual
+  allocationsPlanned: number; // investmentOutflowsPlanned + debtOutflowsPlanned
+  cashflowAfterAllocationsActual: number; // netCashflowActual (Operating + Capital)
+  cashflowAfterAllocationsPlanned: number; // netCashflowPlanned (Operating + Capital)
   savingsActual: number;
   savingsPlanned: number;
 }
@@ -217,9 +244,7 @@ function buildExecutionRow(
 }
 
 /**
- * Pure 100% client-side Dashboard computation engine (PRD Section 4.6).
- * Strictly excludes neutral transfers and reconciliation adjustment/valuation entries
- * from income, expense, and goal execution reports.
+ * Pure 100% client-side Dashboard computation engine aligned with Real Liquid Cashflow.
  */
 export function computeDashboardMetrics(input: ComputeDashboardInput): DashboardMetrics {
   const {
@@ -236,6 +261,7 @@ export function computeDashboardMetrics(input: ComputeDashboardInput): Dashboard
   } = input;
 
   const activeAccounts = accounts.filter((a) => a.deleted_at === null && !a.is_archived);
+  const accountById = new Map(accounts.filter((a) => a.deleted_at === null).map((a) => [a.id, a]));
   const allNonDeletedCategories = categories.filter((c) => c.deleted_at === null);
   const categoryById = new Map(allNonDeletedCategories.map((c) => [c.id, c]));
 
@@ -252,9 +278,16 @@ export function computeDashboardMetrics(input: ComputeDashboardInput): Dashboard
         })
       : `${monthLabelsShort[monthsIncluded[0] - 1]} ${period.year}`;
 
-  const planIndex = buildAnnualPlanIndex(annualPlans, period.year);
+  const planIndex = buildAnnualPlanIndex(annualPlans, period.year, 'default');
+  const inflowPlanIndex = buildAnnualPlanIndex(annualPlans, period.year, 'inflow');
+  const plannedDisbursements = computePlannedDisbursementsByMonth(
+    debtProfiles,
+    accounts,
+    period.year,
+    baseCurrency,
+    exchangeRates,
+  );
 
-  // Determine which categories contribute to each type (archived categories with data in period stay visible)
   const plannedByCatPeriod = new Map<string, number>();
   const actualByCatPeriod = new Map<string, number>();
 
@@ -267,7 +300,7 @@ export function computeDashboardMetrics(input: ComputeDashboardInput): Dashboard
   let periodInterestPaid = 0;
   let periodInsurancePaid = 0;
 
-  // Accumulate planned amounts across the full year and selected period
+  // Accumulate default-direction planned amounts across full year & selected period
   for (const [categoryId, byMonth] of planIndex.entries()) {
     const cat = categoryById.get(categoryId);
     if (!cat) continue;
@@ -286,10 +319,28 @@ export function computeDashboardMetrics(input: ComputeDashboardInput): Dashboard
     }
   }
 
+  // Planned investment inflows (withdrawals/closures) in selected period
+  let investmentInflowsPlanned = 0;
+  for (const [categoryId, byMonth] of inflowPlanIndex.entries()) {
+    const cat = categoryById.get(categoryId);
+    if (!cat || cat.type !== 'investment') continue;
+    for (const m of monthsIncluded) {
+      const plan = byMonth.get(m);
+      if (!plan) continue;
+      const val = Number(plan.planned_amount);
+      if (Number.isFinite(val)) investmentInflowsPlanned += val;
+    }
+  }
+
+  // Planned debt disbursements in selected period
+  let debtInflowsPlanned = 0;
+  for (const m of monthsIncluded) {
+    debtInflowsPlanned += plannedDisbursements.monthlyTotals[m - 1] ?? 0;
+  }
+
   // Accumulate actuals using immutable frozen_exchange_rate
   for (const tx of transactions) {
     if (tx.deleted_at !== null) continue;
-    // Adjustment & valuation entries never pollute execution reports (PRD 4.5)
     if (tx.type === 'adjustment' || tx.type === 'valuation') continue;
 
     const ym = getTransactionYearMonth(tx);
@@ -307,18 +358,29 @@ export function computeDashboardMetrics(input: ComputeDashboardInput): Dashboard
     if (tx.type === 'income') {
       monthlyActualIncome[ym.month - 1] += baseVal;
       if (monthSet.has(ym.month) && tx.category_id) {
-        actualByCatPeriod.set(tx.category_id, (actualByCatPeriod.get(tx.category_id) ?? 0) + baseVal);
+        actualByCatPeriod.set(
+          tx.category_id,
+          (actualByCatPeriod.get(tx.category_id) ?? 0) + baseVal,
+        );
       }
     } else if (tx.type === 'expense') {
       monthlyActualExpense[ym.month - 1] += baseVal;
       if (monthSet.has(ym.month) && tx.category_id) {
-        actualByCatPeriod.set(tx.category_id, (actualByCatPeriod.get(tx.category_id) ?? 0) + baseVal);
+        actualByCatPeriod.set(
+          tx.category_id,
+          (actualByCatPeriod.get(tx.category_id) ?? 0) + baseVal,
+        );
       }
     } else if (tx.type === 'transfer' && tx.category_id) {
-      // Only goal-linked transfers (savings, investment, debt) count toward goal execution
       const cat = categoryById.get(tx.category_id);
-      if (cat && (cat.type === 'savings' || cat.type === 'investment' || cat.type === 'debt')) {
-        if (monthSet.has(ym.month)) {
+      if (cat && (cat.type === 'investment' || cat.type === 'debt')) {
+        const kind = classifyLiquidCashflow(tx, accountById);
+        // Count contributions (investment_outflow) and debt payments (debt_outflow) in goal execution bars
+        const countsForOutflowBar =
+          accountById.size === 0 ||
+          (cat.type === 'investment' && kind === 'investment_outflow') ||
+          (cat.type === 'debt' && kind === 'debt_outflow');
+        if (countsForOutflowBar && monthSet.has(ym.month)) {
           actualByCatPeriod.set(
             tx.category_id,
             (actualByCatPeriod.get(tx.category_id) ?? 0) + baseVal,
@@ -362,7 +424,8 @@ export function computeDashboardMetrics(input: ComputeDashboardInput): Dashboard
       );
 
       const rootRow = buildExecutionRow(root, type, plannedByCatPeriod, actualByCatPeriod, childRows);
-      const shouldShow = !root.is_archived || rootRow.planned > 0 || rootRow.actual > 0 || childRows.length > 0;
+      const shouldShow =
+        !root.is_archived || rootRow.planned > 0 || rootRow.actual > 0 || childRows.length > 0;
       if (shouldShow) {
         rows.push(rootRow);
       }
@@ -399,13 +462,19 @@ export function computeDashboardMetrics(input: ComputeDashboardInput): Dashboard
     };
   });
 
-  // Live Net Worth and Account Reconciliation Health
+  // Live Net Worth, Liquid Savings Total, and Account Reconciliation Health
   const liveBalances = computeAccountBalances(accounts, transactions);
   const latestCheckpoints = getLatestCheckpointByAccount(reconciliationCheckpoints);
+  const liquidSavings = computeCurrentLiquidSavingsBase(
+    accounts,
+    transactions,
+    baseCurrency,
+    exchangeRates,
+  );
 
   let totalAssets = 0;
   let totalDebt = 0;
-  const missingSet = new Set<string>();
+  const missingSet = new Set<string>(liquidSavings.missingRateUnits);
 
   const accountHealth: AccountHealthItem[] = activeAccounts
     .map((account) => {
@@ -461,9 +530,24 @@ export function computeDashboardMetrics(input: ComputeDashboardInput): Dashboard
     const unit = (progress.account?.currency_unit ?? baseCurrency).toUpperCase();
 
     if (profile.status === 'active' || profile.status === 'settled') {
-      const origConv = convertToBaseCurrency(progress.originalPrincipal, unit, baseCurrency, exchangeRates);
-      const remConv = convertToBaseCurrency(progress.remainingPrincipal, unit, baseCurrency, exchangeRates);
-      const paidConv = convertToBaseCurrency(progress.principalPaid, unit, baseCurrency, exchangeRates);
+      const origConv = convertToBaseCurrency(
+        progress.originalPrincipal,
+        unit,
+        baseCurrency,
+        exchangeRates,
+      );
+      const remConv = convertToBaseCurrency(
+        progress.remainingPrincipal,
+        unit,
+        baseCurrency,
+        exchangeRates,
+      );
+      const paidConv = convertToBaseCurrency(
+        progress.principalPaid,
+        unit,
+        baseCurrency,
+        exchangeRates,
+      );
       if (origConv.missingRate || origConv.converted === null) {
         debtMissingSet.add(unit);
       } else {
@@ -494,7 +578,12 @@ export function computeDashboardMetrics(input: ComputeDashboardInput): Dashboard
     if (profile.status === 'planned') {
       const dDate = toDateInputValue(profile.disbursement_date);
       if (dDate >= todayStr && dDate <= in30DaysStr) {
-        const conv = convertToBaseCurrency(progress.originalPrincipal, unit, baseCurrency, exchangeRates);
+        const conv = convertToBaseCurrency(
+          progress.originalPrincipal,
+          unit,
+          baseCurrency,
+          exchangeRates,
+        );
         if (conv.missingRate) debtMissingSet.add(unit);
         upcomingDisbursements.push({
           profileId: profile.id,
@@ -518,7 +607,16 @@ export function computeDashboardMetrics(input: ComputeDashboardInput): Dashboard
       ? Math.min(100, Math.max(0, (totalPrincipalPaid / totalOriginalPrincipal) * 100))
       : 0;
 
-  // Include uncategorized income/expenses in top KPIs if any exist in the period
+  // Real liquid cashflow for the selected period (single source of truth)
+  const periodCashflow = computePeriodLiquidCashflow(
+    period.year,
+    monthsIncluded,
+    accounts,
+    transactions,
+    baseCurrency,
+  );
+
+  // Total budget income/expense (including non-liquid expenses like credit cards in budget view)
   let periodIncomeActual = 0;
   let periodExpenseActual = 0;
   for (const m of monthsIncluded) {
@@ -528,16 +626,16 @@ export function computeDashboardMetrics(input: ComputeDashboardInput): Dashboard
 
   const incomePlanned = executionByType.income.planned;
   const expensePlanned = executionByType.expense.planned;
-  const allocationsActual =
-    executionByType.savings.actual +
-    executionByType.investment.actual +
-    executionByType.debt.actual;
-  const allocationsPlanned =
-    executionByType.savings.planned +
-    executionByType.investment.planned +
-    executionByType.debt.planned;
-  const netBalanceActual = periodIncomeActual - periodExpenseActual;
-  const netBalancePlanned = incomePlanned - expensePlanned;
+  const debtOutflowsPlanned = executionByType.debt.planned;
+  const investmentOutflowsPlanned = executionByType.investment.planned;
+
+  const operatingNetPlanned = incomePlanned - expensePlanned;
+  const capitalNetPlanned =
+    debtInflowsPlanned + investmentInflowsPlanned - debtOutflowsPlanned - investmentOutflowsPlanned;
+  const netCashflowPlanned = operatingNetPlanned + capitalNetPlanned;
+
+  const allocationsPlanned = investmentOutflowsPlanned + debtOutflowsPlanned;
+  const allocationsActual = periodCashflow.investmentOutflows + periodCashflow.debtOutflows;
 
   return {
     periodLabel,
@@ -546,17 +644,32 @@ export function computeDashboardMetrics(input: ComputeDashboardInput): Dashboard
       netWorth: totalAssets - totalDebt,
       totalAssets,
       totalDebt,
+      liquidSavingsTotal: liquidSavings.totalBase,
       missingRateUnits: Array.from(missingSet).sort(),
       incomeActual: periodIncomeActual,
       incomePlanned,
       expenseActual: periodExpenseActual,
       expensePlanned,
-      netBalanceActual,
-      netBalancePlanned,
+      operatingNetActual: periodCashflow.operatingNet,
+      operatingNetPlanned,
+      capitalNetActual: periodCashflow.capitalNet,
+      capitalNetPlanned,
+      netCashflowActual: periodCashflow.netCashflow,
+      netCashflowPlanned,
+      debtInflowsActual: periodCashflow.debtInflows,
+      debtInflowsPlanned,
+      debtOutflowsActual: periodCashflow.debtOutflows,
+      debtOutflowsPlanned,
+      investmentInflowsActual: periodCashflow.investmentInflows,
+      investmentInflowsPlanned,
+      investmentOutflowsActual: periodCashflow.investmentOutflows,
+      investmentOutflowsPlanned,
+      netBalanceActual: periodCashflow.operatingNet,
+      netBalancePlanned: operatingNetPlanned,
       allocationsActual,
       allocationsPlanned,
-      cashflowAfterAllocationsActual: netBalanceActual - allocationsActual,
-      cashflowAfterAllocationsPlanned: netBalancePlanned - allocationsPlanned,
+      cashflowAfterAllocationsActual: periodCashflow.netCashflow,
+      cashflowAfterAllocationsPlanned: netCashflowPlanned,
       savingsActual: executionByType.savings.actual,
       savingsPlanned: executionByType.savings.planned,
     },

@@ -268,3 +268,108 @@ export function getReconciliationHealth(
     label: t('reconciliation.healthOverdue', { days: daysSince }),
   };
 }
+
+export interface LiquidReconciliationStatusSummary {
+  totalLiquidAccounts: number;
+  freshCount: number;
+  dueCount: number;
+  neverCount: number;
+  allFresh: boolean;
+  latestReconciledAt: string | null;
+}
+
+/**
+ * Summarizes reconciliation health strictly across active liquid accounts (Cash + Bank/Savings)
+ * for display inside the Monthly Close modal.
+ */
+export function getLiquidReconciliationSummary(
+  accounts: Account[],
+  checkpoints: ReconciliationCheckpoint[],
+  now: Date = new Date(),
+): LiquidReconciliationStatusSummary {
+  const activeLiquid = accounts.filter(
+    (a) =>
+      a.deleted_at === null &&
+      !a.is_archived &&
+      (a.type === 'cash' || a.type === 'bank' || a.type === 'savings'),
+  );
+  const latestMap = getLatestCheckpointByAccount(checkpoints);
+
+  let freshCount = 0;
+  let dueCount = 0;
+  let neverCount = 0;
+  let latestReconciledAt: string | null = null;
+
+  for (const acc of activeLiquid) {
+    const cp = latestMap.get(acc.id);
+    const info = getReconciliationHealth(cp?.reconciled_at ?? null, now);
+    if (info.status === 'fresh') freshCount++;
+    else if (info.status === 'due' || info.status === 'overdue') dueCount++;
+    else neverCount++;
+
+    if (cp?.reconciled_at) {
+      if (!latestReconciledAt || cp.reconciled_at > latestReconciledAt) {
+        latestReconciledAt = cp.reconciled_at;
+      }
+    }
+  }
+
+  return {
+    totalLiquidAccounts: activeLiquid.length,
+    freshCount,
+    dueCount,
+    neverCount,
+    allFresh: activeLiquid.length > 0 && freshCount === activeLiquid.length,
+    latestReconciledAt,
+  };
+}
+
+export interface BatchLiquidReconcileItem {
+  account: Account;
+  systemBalance: number;
+  actualBalance: number;
+}
+
+/**
+ * Builds 0-difference ReconciliationCheckpoint records in batch for matched liquid accounts.
+ */
+export function buildBatchMatchedCheckpoints(params: {
+  userId: string;
+  items: BatchLiquidReconcileItem[];
+  note?: string;
+  reconciledAt?: string;
+}): ReconciliationCheckpoint[] {
+  const now = params.reconciledAt ?? new Date().toISOString();
+  const cleanNote = (params.note ?? '').trim();
+  const checkpoints: ReconciliationCheckpoint[] = [];
+
+  for (const item of params.items) {
+    const diff = calculateReconciliationDifference(
+      item.systemBalance,
+      item.actualBalance,
+      item.account.precision,
+    );
+    if (!diff.isZero) continue;
+    const normalized = normalizeDecimalString(
+      String(item.actualBalance),
+      item.account.precision,
+    );
+    checkpoints.push({
+      id: crypto.randomUUID(),
+      user_id: params.userId,
+      account_id: item.account.id,
+      reconciled_at: now,
+      system_balance: normalized,
+      actual_balance: normalized,
+      difference: diff.normalizedDifference,
+      adjustment_transaction_id: null,
+      note: cleanNote,
+      created_at: now,
+      updated_at: now,
+      deleted_at: null,
+    });
+  }
+
+  return checkpoints;
+}
+

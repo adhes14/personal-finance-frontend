@@ -64,12 +64,15 @@ export interface Category extends SyncableRecord {
   system_key?: string | null;
 }
 
+export type PlanFlowDirection = 'default' | 'inflow' | 'outflow';
+
 export interface AnnualPlan extends SyncableRecord {
   category_id: string;
   year: number;
   month: number;
   planned_amount: string;
   is_override: boolean;
+  flow_direction?: PlanFlowDirection;
 }
 
 export interface Transaction extends SyncableRecord {
@@ -141,18 +144,21 @@ export interface AIStatus {
   daily_limit?: number;
 }
 
-export type MonthlyCloseItemStatus = 'underspent' | 'overspent' | 'exact';
+export type MonthlyCloseItemStatus = 'underspent' | 'overspent' | 'exact' | 'pending';
 export type MonthlyCloseSurplusAction = 'savings' | 'rollover' | 'split';
+export type MonthlyCloseRolloverAction = 'rollover' | 'discard';
 
 export interface MonthlyCloseLineItem {
   category_id: string;
   category_name: string;
   parent_name: string | null;
+  category_type?: CategoryType;
+  flow_direction?: PlanFlowDirection;
   planned_amount: string;
   actual_amount: string;
-  variance: string; // planned - actual (>0 underspent, <0 overspent)
+  variance: string; // planned - actual (>0 pending/underspent)
   status: MonthlyCloseItemStatus;
-  action: MonthlyCloseSurplusAction | 'from_savings' | 'none';
+  action: MonthlyCloseSurplusAction | MonthlyCloseRolloverAction | 'from_savings' | 'none';
   to_savings_amount: string;
   to_rollover_amount: string;
   from_savings_amount: string;
@@ -169,6 +175,17 @@ export interface MonthlyClosing extends SyncableRecord {
   year: number;
   month: number;
   base_currency: string;
+  schema_version?: number; // 3 = real cashflow close, 2 = legacy budget-variance
+  opening_savings?: string;
+  income_actual?: string;
+  expense_actual?: string;
+  debt_inflow_actual?: string;
+  debt_outflow_actual?: string;
+  investment_inflow_actual?: string;
+  investment_outflow_actual?: string;
+  adjustments_actual?: string;
+  closing_savings?: string;
+  reconciled_at_close?: boolean;
   total_saved_from_budget: string;
   total_rolled_over: string;
   total_drawn_from_savings: string;

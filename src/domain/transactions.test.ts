@@ -133,8 +133,15 @@ describe('transactions domain logic', () => {
     expect(res.record?.category_id).toBeNull();
   });
 
-  it('keeps bank-to-cash transfers neutral (no category) and links goal categories on savings/debt', () => {
-    const neutral = validateAndBuildTransaction(
+  it('keeps liquid-to-liquid transfers neutral and links investment (both directions) and debt payment categories', () => {
+    const catInvParent = makeCategory('cat-inv-parent', 'Investments', 'investment');
+    const catInv = makeCategory('cat-inv', 'Index Fund', 'investment', catInvParent.id);
+    const extendedCtx = {
+      ...context,
+      categories: [...context.categories, catInvParent, catInv],
+    };
+
+    const neutralCash = validateAndBuildTransaction(
       {
         userId: 'u1',
         type: 'transfer',
@@ -144,11 +151,12 @@ describe('transactions domain logic', () => {
         amount: '300',
         transactionDate: '2026-03-11',
       },
-      context,
+      extendedCtx,
     );
-    expect(neutral.record?.category_id).toBeNull();
+    expect(neutralCash.record?.category_id).toBeNull();
 
-    const goal = validateAndBuildTransaction(
+    // Bank -> Savings is liquid-to-liquid neutral (strips any category)
+    const neutralSavings = validateAndBuildTransaction(
       {
         userId: 'u1',
         type: 'transfer',
@@ -158,10 +166,60 @@ describe('transactions domain logic', () => {
         amount: '400',
         transactionDate: '2026-03-12',
       },
-      context,
+      extendedCtx,
     );
-    expect(goal.error).toBeUndefined();
-    expect(goal.record?.category_id).toBe(catEf.id);
+    expect(neutralSavings.error).toBeUndefined();
+    expect(neutralSavings.record?.category_id).toBeNull();
+
+    // Bank -> Investment keeps investment category (outflow)
+    const invOut = validateAndBuildTransaction(
+      {
+        userId: 'u1',
+        type: 'transfer',
+        accountId: bankBob.id,
+        toAccountId: cryptoUsdc.id,
+        categoryId: catInv.id,
+        amount: '950',
+        toAmount: '100',
+        transactionDate: '2026-03-12',
+      },
+      extendedCtx,
+    );
+    expect(invOut.error).toBeUndefined();
+    expect(invOut.record?.category_id).toBe(catInv.id);
+
+    // Investment -> Bank keeps investment category (inflow / withdrawal)
+    const invIn = validateAndBuildTransaction(
+      {
+        userId: 'u1',
+        type: 'transfer',
+        accountId: cryptoUsdc.id,
+        toAccountId: bankBob.id,
+        categoryId: catInv.id,
+        amount: '50',
+        toAmount: '475',
+        transactionDate: '2026-03-13',
+      },
+      extendedCtx,
+    );
+    expect(invIn.error).toBeUndefined();
+    expect(invIn.record?.category_id).toBe(catInv.id);
+
+    // Bank -> Debt keeps debt category and rejects non-debt categories
+    const debtPay = validateAndBuildTransaction(
+      {
+        userId: 'u1',
+        type: 'transfer',
+        accountId: bankBob.id,
+        toAccountId: cardBob.id,
+        categoryId: catDebtPay.id,
+        amount: '400',
+        transactionDate: '2026-03-12',
+      },
+      extendedCtx,
+    );
+    expect(debtPay.error).toBeUndefined();
+    expect(debtPay.record?.category_id).toBe(catDebtPay.id);
 
     const wrongGoal = validateAndBuildTransaction(
       {
@@ -169,11 +227,11 @@ describe('transactions domain logic', () => {
         type: 'transfer',
         accountId: bankBob.id,
         toAccountId: cardBob.id,
-        categoryId: catEf.id,
+        categoryId: catInv.id,
         amount: '400',
         transactionDate: '2026-03-12',
       },
-      context,
+      extendedCtx,
     );
     expect(wrongGoal.error).toContain('debt');
   });

@@ -13,14 +13,18 @@ import { ACCOUNT_TYPES_ORDERED, getAccountTypeLabel } from './currencies';
 import { normalizeDecimalString, resolveExchangeRate, validateDecimalInput } from './decimal';
 
 export const GOAL_ACCOUNT_TO_CATEGORY_TYPE: Partial<Record<AccountType, CategoryType>> = {
-  savings: 'savings',
   investment: 'investment',
   debt: 'debt',
 };
 
+export interface TransferCategoryContext {
+  categoryType: 'investment' | 'debt';
+  direction: 'inflow' | 'outflow';
+}
+
 export function isGoalTransferDestination(account: Account | undefined | null): boolean {
   if (!account) return false;
-  return account.type === 'savings' || account.type === 'investment' || account.type === 'debt';
+  return account.type === 'investment' || account.type === 'debt';
 }
 
 export function getGoalCategoryTypeForAccount(
@@ -28,6 +32,39 @@ export function getGoalCategoryTypeForAccount(
 ): CategoryType | null {
   if (!account) return null;
   return GOAL_ACCOUNT_TO_CATEGORY_TYPE[account.type] ?? null;
+}
+
+/**
+ * Determines whether a transfer between `fromAccount` and `toAccount` crosses a capital
+ * boundary and which category type + cashflow direction applies:
+ * - liquid -> investment: investment contribution (outflow -)
+ * - investment -> liquid: investment withdrawal / position close (inflow +)
+ * - liquid -> debt: debt principal / card payment (outflow -)
+ * - liquid <-> liquid (cash/bank/savings): internal neutral transfer (null)
+ */
+export function getTransferCategoryContext(
+  fromAccount: Account | undefined | null,
+  toAccount: Account | undefined | null,
+): TransferCategoryContext | null {
+  if (!fromAccount || !toAccount) return null;
+  const fromLiquid =
+    fromAccount.type === 'cash' || fromAccount.type === 'bank' || fromAccount.type === 'savings';
+  const toLiquid =
+    toAccount.type === 'cash' || toAccount.type === 'bank' || toAccount.type === 'savings';
+
+  if (toAccount.type === 'investment' && fromAccount.type !== 'investment') {
+    return { categoryType: 'investment', direction: 'outflow' };
+  }
+  if (fromAccount.type === 'investment' && toLiquid) {
+    return { categoryType: 'investment', direction: 'inflow' };
+  }
+  if (toAccount.type === 'debt' && fromAccount.type !== 'debt') {
+    return { categoryType: 'debt', direction: 'outflow' };
+  }
+  if (fromLiquid && toLiquid) {
+    return null;
+  }
+  return null;
 }
 
 export function isDualUnitTransfer(
@@ -259,18 +296,18 @@ export function validateAndBuildTransaction(
       implicitRate = null;
     }
 
-    // Only allow optional Goal Category link when destination is Savings, Investment, or Debt.
-    const goalCategoryType = getGoalCategoryTypeForAccount(toAccount);
-    if (goalCategoryType && input.categoryId) {
+    // Allow optional category link when crossing into/out of Investment or into Debt.
+    const transferCtx = getTransferCategoryContext(fromAccount, toAccount);
+    if (transferCtx && input.categoryId) {
       const cat = context.categories.find(
         (c) => c.id === input.categoryId && c.deleted_at === null,
       );
       if (!cat) {
         return { error: 'Selected goal category does not exist.' };
       }
-      if (cat.type !== goalCategoryType) {
+      if (cat.type !== transferCtx.categoryType) {
         return {
-          error: `Goal category for ${toAccount.type} transfers must be of type "${goalCategoryType}".`,
+          error: `Category for this transfer must be of type "${transferCtx.categoryType}".`,
         };
       }
       if (cat.parent_id === null) {
@@ -667,13 +704,29 @@ export function computeCategoryMonthRemaining(params: {
   month: number;
   annualPlans: AnnualPlan[];
   transactions: Transaction[];
+  flowDirection?: 'default' | 'inflow' | 'outflow';
+  accounts?: Account[];
 }): CategoryMonthRemaining {
-  const { categoryId, year, month, annualPlans, transactions } = params;
+  const {
+    categoryId,
+    year,
+    month,
+    annualPlans,
+    transactions,
+    flowDirection = 'default',
+    accounts,
+  } = params;
+  const wantInflow = flowDirection === 'inflow';
+  const accountById = accounts
+    ? new Map(accounts.filter((a) => a.deleted_at === null).map((a) => [a.id, a]))
+    : null;
 
   let planned = 0;
   for (const plan of annualPlans) {
     if (plan.deleted_at !== null) continue;
     if (plan.category_id !== categoryId || plan.year !== year || plan.month !== month) continue;
+    const planIsInflow = plan.flow_direction === 'inflow';
+    if (planIsInflow !== wantInflow) continue;
     const val = Number(plan.planned_amount);
     if (Number.isFinite(val)) planned += val;
   }
@@ -683,6 +736,15 @@ export function computeCategoryMonthRemaining(params: {
     if (tx.deleted_at !== null) continue;
     if (tx.type === 'adjustment' || tx.type === 'valuation') continue;
     if (tx.category_id !== categoryId) continue;
+    if (tx.type === 'transfer' && accountById) {
+      const fromAcc = accountById.get(tx.account_id);
+      const toAcc = tx.to_account_id ? accountById.get(tx.to_account_id) : null;
+      const ctx = getTransferCategoryContext(fromAcc, toAcc);
+      if (ctx) {
+        const txIsInflow = ctx.direction === 'inflow';
+        if (txIsInflow !== wantInflow) continue;
+      }
+    }
     const ym = getTransactionYearMonth(tx);
     if (ym.year !== year || ym.month !== month) continue;
     const baseVal = getTransactionBaseAmount(tx);

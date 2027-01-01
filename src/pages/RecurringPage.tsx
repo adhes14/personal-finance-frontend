@@ -36,7 +36,7 @@ import {
   buildGroupedCategoryOptions,
   formatCategoryPath,
   getCurrentYearMonth,
-  getGoalCategoryTypeForAccount,
+  getTransferCategoryContext,
   isDualUnitTransfer,
 } from '../domain/transactions';
 import type { TranslationKey } from '../i18n';
@@ -330,7 +330,9 @@ export function RecurringPage() {
   const formFromAcc = accountById.get(form.accountId) ?? null;
   const formToAcc = form.toAccountId ? (accountById.get(form.toAccountId) ?? null) : null;
   const formGoalType: CategoryType | null =
-    form.type === 'transfer' ? getGoalCategoryTypeForAccount(formToAcc) : null;
+    form.type === 'transfer'
+      ? (getTransferCategoryContext(formFromAcc, formToAcc)?.categoryType ?? null)
+      : null;
   const formCategoryTypeNeeded: CategoryType | null =
     form.type === 'transfer' ? formGoalType : form.type;
 

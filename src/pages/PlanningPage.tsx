@@ -30,6 +30,7 @@ import {
   getMonthLabelsShort,
   type AnnualCategoryRow,
 } from '../domain/annualPlan';
+import { computeAnnualLiquidSeries } from '../domain/cashflow';
 import { CATEGORY_TYPE_META, getCategoryTypeLabel } from '../domain/currencies';
 import type { TrafficLight } from '../domain/dashboard';
 import { computePlannedDisbursementsByMonth } from '../domain/debts';
@@ -37,12 +38,12 @@ import { formatAmount, validateDecimalInput } from '../domain/decimal';
 import {
   buildAnnualExecutionIndex,
   computeAnnualComparisonGrid,
+  type CapitalSyntheticRow,
   type ComparisonCategoryRow,
 } from '../domain/executionGrid';
 import {
-  computeAccumulatedBudgetSavings,
-  computeTotalSavingsPoolInBase,
-  indexMonthlyClosesForYear,
+  buildMonthlyCloseSnapshot,
+  detectMonthlyClosingDrift,
   indexMonthlyClosingsForYear,
 } from '../domain/monthlyClose';
 import { getTransactionBaseAmount, toDateInputValue } from '../domain/transactions';
@@ -53,7 +54,7 @@ import type { Category, CategoryType, Transaction } from '../types/domain';
 type TypeFilter = 'all' | CategoryType;
 type ViewMode = 'plan' | 'execution' | 'comparison';
 
-const PLAN_TYPE_ORDER: CategoryType[] = ['income', 'expense', 'savings', 'investment', 'debt'];
+const PLAN_TYPE_ORDER: CategoryType[] = ['income', 'expense', 'investment', 'debt', 'savings'];
 
 interface EditingCell {
   category: Category;
@@ -61,6 +62,7 @@ interface EditingCell {
   value: string;
   isOverride: boolean;
   monthlyDefault: number | null;
+  flowDirection: 'default' | 'inflow';
 }
 
 interface DefaultDialogState {
@@ -70,10 +72,12 @@ interface DefaultDialogState {
   overwriteOverrides: boolean;
   overrideCount: number;
   error: string | null;
+  flowDirection: 'default' | 'inflow';
 }
 
 interface DrilldownState {
-  category: Category;
+  title: string;
+  subtitle: string;
   month: number; // 1..12
   planned: number;
   actual: number;
@@ -197,47 +201,18 @@ export function PlanningPage() {
     [],
   );
 
+  const reconciliationCheckpoints = useLiveQuery(
+    () => db.reconciliationCheckpoints.filter((c) => c.deleted_at === null).toArray(),
+    [],
+    [],
+  );
+
   const accountById = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
 
-  const planIndex = useMemo(() => buildAnnualPlanIndex(allPlans, year), [allPlans, year]);
-  const summaries = useMemo(
-    () => computeAnnualGridSummaries(categories, planIndex),
-    [categories, planIndex],
-  );
-  const executionIndex = useMemo(
-    () => buildAnnualExecutionIndex(transactions, allCategories, year),
-    [transactions, allCategories, year],
-  );
-  const comparison = useMemo(
-    () => computeAnnualComparisonGrid(allCategories, planIndex, executionIndex),
-    [allCategories, planIndex, executionIndex],
-  );
-  const savingsPool = useMemo(
-    () =>
-      computeTotalSavingsPoolInBase(
-        accounts,
-        allCategories,
-        transactions,
-        baseCurrency,
-        exchangeRates,
-      ),
-    [accounts, allCategories, transactions, baseCurrency, exchangeRates],
-  );
-  const savingsProjection = useMemo(
-    () => computePlannedSavingsProjection(savingsPool.total, summaries),
-    [savingsPool.total, summaries],
-  );
-  const closesForYear = useMemo(
-    () => indexMonthlyClosesForYear(transactions, year),
-    [transactions, year],
-  );
-  const closingsForYear = useMemo(
-    () => indexMonthlyClosingsForYear(monthlyClosings, year),
-    [monthlyClosings, year],
-  );
-  const closingAccumulation = useMemo(
-    () => computeAccumulatedBudgetSavings(monthlyClosings, year, 12),
-    [monthlyClosings, year],
+  const planIndex = useMemo(() => buildAnnualPlanIndex(allPlans, year, 'default'), [allPlans, year]);
+  const inflowPlanIndex = useMemo(
+    () => buildAnnualPlanIndex(allPlans, year, 'inflow'),
+    [allPlans, year],
   );
   const plannedDisbursements = useMemo(
     () =>
@@ -250,6 +225,72 @@ export function PlanningPage() {
       ),
     [debtProfiles, accounts, year, baseCurrency, exchangeRates],
   );
+  const annualLiquidSeries = useMemo(
+    () => computeAnnualLiquidSeries(year, accounts, transactions, baseCurrency, exchangeRates),
+    [year, accounts, transactions, baseCurrency, exchangeRates],
+  );
+  const summaries = useMemo(
+    () =>
+      computeAnnualGridSummaries(categories, planIndex, {
+        inflowPlanIndex,
+        plannedDebtDisbursementsMonths: plannedDisbursements.monthlyTotals,
+      }),
+    [categories, planIndex, inflowPlanIndex, plannedDisbursements.monthlyTotals],
+  );
+  const executionIndex = useMemo(
+    () => buildAnnualExecutionIndex(transactions, allCategories, year, accounts, baseCurrency),
+    [transactions, allCategories, year, accounts, baseCurrency],
+  );
+  const comparison = useMemo(
+    () =>
+      computeAnnualComparisonGrid(allCategories, planIndex, executionIndex, {
+        inflowPlanIndex,
+        plannedDebtDisbursementsMonths: plannedDisbursements.monthlyTotals,
+        annualLiquidSeries,
+      }),
+    [
+      allCategories,
+      planIndex,
+      executionIndex,
+      inflowPlanIndex,
+      plannedDisbursements.monthlyTotals,
+      annualLiquidSeries,
+    ],
+  );
+  const savingsProjection = useMemo(
+    () => computePlannedSavingsProjection(annualLiquidSeries.openingYearSavings, summaries),
+    [annualLiquidSeries.openingYearSavings, summaries],
+  );
+  const closingsForYear = useMemo(
+    () => indexMonthlyClosingsForYear(monthlyClosings, year),
+    [monthlyClosings, year],
+  );
+  const driftedMonths = useMemo(() => {
+    const set = new Set<number>();
+    for (const [m, closing] of closingsForYear.entries()) {
+      const snap = buildMonthlyCloseSnapshot({
+        year,
+        month: m,
+        accounts,
+        transactions,
+        baseCurrency,
+        exchangeRates,
+        reconciliationCheckpoints,
+      });
+      if (detectMonthlyClosingDrift(closing, snap).hasDrift) {
+        set.add(m);
+      }
+    }
+    return set;
+  }, [
+    closingsForYear,
+    year,
+    accounts,
+    transactions,
+    baseCurrency,
+    exchangeRates,
+    reconciliationCheckpoints,
+  ]);
 
   const prevYearCount = useMemo(
     () => allPlans.filter((p) => p.deleted_at === null && p.year === year - 1).length,
@@ -299,6 +340,7 @@ export function PlanningPage() {
       value: currentValue === 0 ? '' : String(currentValue),
       isOverride: Boolean(existing?.is_override),
       monthlyDefault: row.monthlyDefault,
+      flowDirection: row.flowDirection ?? 'default',
     });
   }
 
@@ -311,7 +353,8 @@ export function PlanningPage() {
       return;
     }
 
-    const existing = planIndex.get(editingCell.category.id)?.get(editingCell.month);
+    const activeIndex = editingCell.flowDirection === 'inflow' ? inflowPlanIndex : planIndex;
+    const existing = activeIndex.get(editingCell.category.id)?.get(editingCell.month);
     const record = buildMonthOverrideRecord({
       userId: user.id,
       categoryId: editingCell.category.id,
@@ -321,6 +364,7 @@ export function PlanningPage() {
       existing,
       isOverride: overrideFlag,
       precision: 2,
+      flowDirection: editingCell.flowDirection,
     });
 
     setSaving(true);
@@ -347,7 +391,9 @@ export function PlanningPage() {
   }
 
   function openDefaultModal(row: AnnualCategoryRow) {
-    const byMonth = planIndex.get(row.category.id);
+    const dir = row.flowDirection ?? 'default';
+    const activeIndex = dir === 'inflow' ? inflowPlanIndex : planIndex;
+    const byMonth = activeIndex.get(row.category.id);
     const overrideCount = byMonth
       ? Array.from(byMonth.values()).filter((p) => p.is_override).length
       : 0;
@@ -359,6 +405,7 @@ export function PlanningPage() {
       overwriteOverrides: false,
       overrideCount,
       error: null,
+      flowDirection: dir,
     });
   }
 
@@ -381,6 +428,7 @@ export function PlanningPage() {
       overwriteOverrides: defaultModal.overwriteOverrides,
       precision: 2,
       startMonth: defaultModal.startMonth,
+      flowDirection: defaultModal.flowDirection,
     });
 
     setSaving(true);
@@ -448,6 +496,7 @@ export function PlanningPage() {
       year,
       existingPlans: allPlans,
       precision: 2,
+      flowDirection: defaultModal.flowDirection,
     });
 
     if (batch.length === 0) {
@@ -479,9 +528,15 @@ export function PlanningPage() {
     }
   }
 
-  function openDrilldown(row: ComparisonCategoryRow, monthIdx: number) {
+  function openDrilldown(row: ComparisonCategoryRow, monthIdx: number, subtitleOverride?: string) {
     setDrilldown({
-      category: row.category,
+      title: row.category.name,
+      subtitle:
+        subtitleOverride ??
+        t('planning.drilldownSubtitle', {
+          type: getCategoryTypeLabel(row.category.type, locale),
+          base: baseCurrency,
+        }),
       month: monthIdx + 1,
       planned: row.plannedMonths[monthIdx],
       actual: row.actualMonths[monthIdx],
@@ -492,10 +547,31 @@ export function PlanningPage() {
     });
   }
 
-  function renderComparisonLeafRow(row: ComparisonCategoryRow, isSubcategory: boolean) {
+  function openSyntheticDrilldown(title: string, row: CapitalSyntheticRow, monthIdx: number) {
+    const planned = row.plannedMonths[monthIdx];
+    const actual = row.actualMonths[monthIdx];
+    setDrilldown({
+      title,
+      subtitle: t('planning.capitalDrilldownSubtitle', { base: baseCurrency }),
+      month: monthIdx + 1,
+      planned,
+      actual,
+      variance: actual - planned,
+      percent: planned > 0 ? (actual / planned) * 100 : null,
+      trafficLight: actual > 0 ? 'green' : 'neutral',
+      transactions: row.txsByMonth.get(monthIdx + 1) ?? [],
+    });
+  }
+
+  function renderComparisonLeafRow(
+    row: ComparisonCategoryRow,
+    isSubcategory: boolean,
+    keyPrefix = '',
+    subtitleOverride?: string,
+  ) {
     return (
       <tr
-        key={row.category.id}
+        key={`${keyPrefix}${row.category.id}`}
         className="border-b border-slate-800/60 transition hover:bg-slate-900/50"
       >
         <th
@@ -534,7 +610,7 @@ export function PlanningPage() {
             >
               <button
                 type="button"
-                onClick={() => openDrilldown(row, idx)}
+                onClick={() => openDrilldown(row, idx, subtitleOverride)}
                 title={tooltip}
                 className="flex w-full flex-col items-end rounded px-1.5 py-0.5 transition hover:bg-slate-800/80"
               >
@@ -567,10 +643,11 @@ export function PlanningPage() {
     );
   }
 
-  function renderLeafRow(row: AnnualCategoryRow, isSubcategory: boolean) {
+  function renderLeafRow(row: AnnualCategoryRow, isSubcategory: boolean, keyPrefix = '') {
+    const dir = row.flowDirection ?? 'default';
     return (
       <tr
-        key={row.category.id}
+        key={`${keyPrefix}${row.category.id}`}
         className="border-b border-slate-800/60 transition hover:bg-slate-900/50"
       >
         <th
@@ -604,7 +681,9 @@ export function PlanningPage() {
           const plan = row.monthPlans[idx];
           const isOverride = Boolean(plan?.is_override);
           const isEditing =
-            editingCell?.category.id === row.category.id && editingCell.month === idx + 1;
+            editingCell?.category.id === row.category.id &&
+            editingCell.month === idx + 1 &&
+            editingCell.flowDirection === dir;
 
           return (
             <td
@@ -800,9 +879,14 @@ export function PlanningPage() {
                 </p>
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-                <p className="text-xs text-slate-400">{t('planning.allocations')}</p>
-                <p className="mt-1 font-mono text-lg font-semibold text-sky-300">
-                  {formatAmount(summaries.annualAllocations, 2, baseCurrency)}
+                <p className="text-xs text-slate-400">{t('planning.plannedCapitalNet')}</p>
+                <p
+                  className={`mt-1 font-mono text-lg font-semibold ${
+                    summaries.annualCapitalNet >= 0 ? 'text-sky-300' : 'text-amber-300'
+                  }`}
+                >
+                  {summaries.annualCapitalNet > 0 ? '+' : ''}
+                  {formatAmount(summaries.annualCapitalNet, 2, baseCurrency)}
                 </p>
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
@@ -812,7 +896,17 @@ export function PlanningPage() {
                     summaries.annualNetCashflow >= 0 ? 'text-emerald-300' : 'text-amber-300'
                   }`}
                 >
+                  {summaries.annualNetCashflow > 0 ? '+' : ''}
                   {formatAmount(summaries.annualNetCashflow, 2, baseCurrency)}
+                </p>
+                <p className="mt-0.5 font-mono text-[11px] text-slate-500">
+                  {t('planning.liquidSavingsPool', {
+                    amount: formatAmount(
+                      annualLiquidSeries.currentLiquidSavingsTotal,
+                      2,
+                      baseCurrency,
+                    ),
+                  })}
                 </p>
               </div>
             </>
@@ -841,13 +935,18 @@ export function PlanningPage() {
                 )}
               </div>
               <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-                <p className="text-xs text-slate-400">{t('planning.actualGoals')}</p>
-                <p className="mt-1 font-mono text-lg font-semibold text-sky-300">
-                  {formatAmount(comparison.annualActualAllocations, 2, baseCurrency)}
+                <p className="text-xs text-slate-400">{t('planning.actualCapitalNet')}</p>
+                <p
+                  className={`mt-1 font-mono text-lg font-semibold ${
+                    comparison.actualCapitalNetAnnual >= 0 ? 'text-sky-300' : 'text-amber-300'
+                  }`}
+                >
+                  {comparison.actualCapitalNetAnnual > 0 ? '+' : ''}
+                  {formatAmount(comparison.actualCapitalNetAnnual, 2, baseCurrency)}
                 </p>
                 {viewMode === 'comparison' && (
                   <p className="mt-0.5 font-mono text-[11px] text-slate-500">
-                    {t('common.plan')}: {formatAmount(summaries.annualAllocations, 2, baseCurrency)}
+                    {t('common.plan')}: {formatAmount(summaries.annualCapitalNet, 2, baseCurrency)}
                   </p>
                 )}
               </div>
@@ -858,20 +957,18 @@ export function PlanningPage() {
                     comparison.actualNetCashflowAnnual >= 0 ? 'text-emerald-300' : 'text-rose-300'
                   }`}
                 >
+                  {comparison.actualNetCashflowAnnual > 0 ? '+' : ''}
                   {formatAmount(comparison.actualNetCashflowAnnual, 2, baseCurrency)}
                 </p>
-                <p className="mt-0.5 font-mono text-[11px] text-slate-500">
-                  {t('planning.savingsPool', {
-                    amount: formatAmount(savingsPool.total, 2, baseCurrency),
+                <p className="mt-0.5 font-mono text-[11px] text-emerald-400/90">
+                  {t('planning.liquidSavingsPool', {
+                    amount: formatAmount(
+                      annualLiquidSeries.currentLiquidSavingsTotal,
+                      2,
+                      baseCurrency,
+                    ),
                   })}
                 </p>
-                {monthlyClosings.length > 0 && (
-                  <p className="mt-0.5 font-mono text-[11px] text-emerald-400/90">
-                    {t('planning.closingAccumulated', {
-                      amount: formatAmount(closingAccumulation.allTimeAccumulated, 2, baseCurrency),
-                    })}
-                  </p>
-                )}
               </div>
             </>
           )}
@@ -890,13 +987,13 @@ export function PlanningPage() {
                   { count: savingsProjection.shortfallMonthCount },
                 ),
                 year,
-                pool: formatAmount(savingsPool.total, 2, baseCurrency),
+                pool: formatAmount(annualLiquidSeries.openingYearSavings, 2, baseCurrency),
               })}
             </span>
           </div>
         )}
 
-        {/* Planned Loan Disbursements (Informational — Not counted as Income) */}
+        {/* Planned Loan Disbursements (Capital Flow + — Not counted as Income) */}
         {viewMode === 'plan' && plannedDisbursements.entries.length > 0 && (
           <div className="rounded-xl border border-sky-500/30 bg-sky-500/5 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1006,7 +1103,7 @@ export function PlanningPage() {
             <p className="flex items-center gap-1.5 text-[11px] text-slate-500">
               <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
               {t('planning.overrideLegend', {
-                amount: formatAmount(savingsPool.total, 2, baseCurrency),
+                amount: formatAmount(annualLiquidSeries.openingYearSavings, 2, baseCurrency),
               })}
             </p>
           ) : (
@@ -1053,8 +1150,9 @@ export function PlanningPage() {
                     {viewMode === 'plan' ? t('planning.colDefaultMo') : t('planning.colYearPlan')}
                   </th>
                   {monthLabelsShort.map((m, idx) => {
-                    const isClosed =
-                      closingsForYear.has(idx + 1) || (closesForYear.get(idx + 1)?.length ?? 0) > 0;
+                    const monthNum = idx + 1;
+                    const isClosed = closingsForYear.has(monthNum);
+                    const hasDrift = driftedMonths.has(monthNum);
                     return (
                       <th
                         key={m}
@@ -1066,17 +1164,21 @@ export function PlanningPage() {
                         ) : (
                           <button
                             type="button"
-                            onClick={() => setCloseMonthTarget(idx + 1)}
+                            onClick={() => setCloseMonthTarget(monthNum)}
                             title={
-                              isClosed
-                                ? t('planning.closedMonthTitle', { month: m, year })
-                                : t('planning.closeMonthTitle', { month: m, year })
+                              hasDrift
+                                ? t('planning.closedDriftMonthTitle', { month: m, year })
+                                : isClosed
+                                  ? t('planning.closedMonthTitle', { month: m, year })
+                                  : t('planning.closeMonthTitle', { month: m, year })
                             }
                             className="inline-flex items-center gap-1 rounded px-1 py-0.5 transition hover:bg-slate-800 hover:text-emerald-300"
                           >
                             {isClosed && (
                               <span
-                                className="h-1.5 w-1.5 rounded-full bg-emerald-400"
+                                className={`h-1.5 w-1.5 rounded-full ${
+                                  hasDrift ? 'bg-amber-400' : 'bg-emerald-400'
+                                }`}
                                 aria-label={t('planning.closedAria')}
                               />
                             )}
@@ -1343,8 +1445,331 @@ export function PlanningPage() {
                       );
                     })}
 
+                {/* Investment Withdrawals / Closures (+) section in Plan Mode */}
+                {viewMode === 'plan' &&
+                  (typeFilter === 'all' || typeFilter === 'investment') &&
+                  summaries.investmentInflows.rows.length > 0 && (
+                    <Fragment key="investment-inflows-plan">
+                      <tr className="bg-slate-900/90">
+                        <th
+                          scope="row"
+                          className="sticky left-0 z-10 border-r border-b border-slate-800 bg-slate-900 px-3 py-2 text-left"
+                        >
+                          <span className="inline-flex rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
+                            {t('planning.invWithdrawalsHeader')}
+                          </span>
+                        </th>
+                        <td className="border-r border-b border-slate-800 px-2 py-2 text-right text-[11px] text-slate-500">
+                          —
+                        </td>
+                        {summaries.investmentInflows.monthlyTotals.map((total, idx) => (
+                          <td
+                            key={idx}
+                            className="border-r border-b border-slate-800 px-2 py-2 text-right font-mono text-[11px] font-semibold text-emerald-300 whitespace-nowrap"
+                          >
+                            {total > 0 ? `+${formatCompactGridNumber(total)}` : '—'}
+                          </td>
+                        ))}
+                        <td className="border-b border-slate-800 px-3 py-2 text-right font-mono text-xs font-bold text-emerald-300 whitespace-nowrap">
+                          {summaries.investmentInflows.yearTotal > 0
+                            ? `+${formatCompactGridNumber(summaries.investmentInflows.yearTotal)}`
+                            : '—'}
+                        </td>
+                      </tr>
+                      {summaries.investmentInflows.rows.map((row) => {
+                        if (!row.hasChildren) {
+                          return renderLeafRow(row, false, 'inv-in-');
+                        }
+                        const collapseKey = `inv-in-${row.category.id}`;
+                        const isCollapsed = collapsedParents.has(collapseKey);
+                        return (
+                          <Fragment key={collapseKey}>
+                            <tr className="border-b border-slate-800/70 bg-slate-900/35">
+                              <th
+                                scope="row"
+                                className="sticky left-0 z-10 border-r border-slate-800/80 bg-slate-950/95 px-2 py-2 text-left text-xs font-semibold text-slate-100"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => toggleParent(collapseKey)}
+                                  className="flex w-full items-center gap-1.5 text-left hover:text-emerald-300"
+                                >
+                                  {isCollapsed ? (
+                                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                                  ) : (
+                                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                                  )}
+                                  <span className="truncate max-w-[165px]">{row.category.name}</span>
+                                </button>
+                              </th>
+                              <td className="border-r border-slate-800/70 px-2 py-2 text-right text-[10px] text-slate-500">
+                                —
+                              </td>
+                              {row.months.map((val, idx) => (
+                                <td
+                                  key={idx}
+                                  className="border-r border-slate-800/40 px-2 py-2 text-right font-mono text-[11px] font-medium text-emerald-300/90 whitespace-nowrap"
+                                >
+                                  {formatCompactGridNumber(val)}
+                                </td>
+                              ))}
+                              <td className="px-3 py-2 text-right font-mono text-xs font-semibold text-emerald-300 whitespace-nowrap">
+                                {formatCompactGridNumber(row.yearTotal)}
+                              </td>
+                            </tr>
+                            {!isCollapsed &&
+                              row.children.map((child) => renderLeafRow(child, true, 'inv-in-'))}
+                          </Fragment>
+                        );
+                      })}
+                    </Fragment>
+                  )}
+
+                {/* Capital Inflows (Investment Withdrawals + & Debt Disbursements +) in Execution / Comparison Mode */}
+                {viewMode !== 'plan' &&
+                  (typeFilter === 'all' || typeFilter === 'investment') &&
+                  (comparison.investmentInflows.actualYearTotal > 0 ||
+                    comparison.investmentInflows.plannedYearTotal > 0 ||
+                    comparison.unassignedInvestmentInflows.actualYearTotal > 0) && (
+                    <Fragment key="investment-inflows-exec">
+                      <tr className="bg-slate-900/90">
+                        <th
+                          scope="row"
+                          className="sticky left-0 z-10 border-r border-b border-slate-800 bg-slate-900 px-3 py-2 text-left"
+                        >
+                          <span className="inline-flex rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
+                            {t('planning.invWithdrawalsHeader')}
+                          </span>
+                        </th>
+                        <td className="border-r border-b border-slate-800 px-2 py-2 text-right font-mono text-[10px] text-slate-400">
+                          {formatCompactGridNumber(comparison.investmentInflows.plannedYearTotal)}
+                        </td>
+                        {comparison.investmentInflows.actualMonthlyTotals.map((actual, idx) => {
+                          const total = actual + comparison.unassignedInvestmentInflows.actualMonths[idx];
+                          return (
+                            <td
+                              key={idx}
+                              className="border-r border-b border-slate-800 px-2 py-2 text-right font-mono text-[11px] font-semibold text-emerald-300 whitespace-nowrap"
+                            >
+                              {total > 0 ? `+${formatCompactGridNumber(total)}` : '—'}
+                            </td>
+                          );
+                        })}
+                        <td className="border-b border-slate-800 px-3 py-2 text-right font-mono text-xs font-bold text-emerald-300 whitespace-nowrap">
+                          {formatCompactGridNumber(
+                            comparison.investmentInflows.actualYearTotal +
+                              comparison.unassignedInvestmentInflows.actualYearTotal,
+                          )}
+                        </td>
+                      </tr>
+                      {comparison.investmentInflows.rows.map((row) => {
+                        if (!row.hasChildren) {
+                          return renderComparisonLeafRow(
+                            row,
+                            false,
+                            'inv-in-exec-',
+                            t('planning.invWithdrawalsHeader'),
+                          );
+                        }
+                        const collapseKey = `inv-in-exec-${row.category.id}`;
+                        const isCollapsed = collapsedParents.has(collapseKey);
+                        return (
+                          <Fragment key={collapseKey}>
+                            <tr className="border-b border-slate-800/70 bg-slate-900/35">
+                              <th
+                                scope="row"
+                                className="sticky left-0 z-10 border-r border-slate-800/80 bg-slate-950/95 px-2 py-2 text-left text-xs font-semibold text-slate-100"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => toggleParent(collapseKey)}
+                                  className="flex w-full items-center gap-1.5 text-left hover:text-emerald-300"
+                                >
+                                  {isCollapsed ? (
+                                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                                  ) : (
+                                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                                  )}
+                                  <span className="truncate max-w-[165px]">{row.category.name}</span>
+                                </button>
+                              </th>
+                              <td className="border-r border-slate-800/70 px-2 py-2 text-right font-mono text-[10px] text-slate-400">
+                                {formatCompactGridNumber(row.plannedYearTotal)}
+                              </td>
+                              {row.actualMonths.map((actual, idx) => (
+                                <td
+                                  key={idx}
+                                  className="border-r border-slate-800/40 px-1 py-1 text-right font-mono text-[11px] font-medium text-emerald-300 whitespace-nowrap"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      openDrilldown(row, idx, t('planning.invWithdrawalsHeader'))
+                                    }
+                                    className="flex w-full flex-col items-end rounded px-1.5 py-0.5 hover:bg-slate-800/80"
+                                  >
+                                    <span>{formatCompactGridNumber(actual)}</span>
+                                  </button>
+                                </td>
+                              ))}
+                              <td className="px-3 py-2 text-right font-mono text-xs font-semibold text-emerald-300 whitespace-nowrap">
+                                {formatCompactGridNumber(row.actualYearTotal)}
+                              </td>
+                            </tr>
+                            {!isCollapsed &&
+                              row.children.map((child) =>
+                                renderComparisonLeafRow(
+                                  child,
+                                  true,
+                                  'inv-in-exec-',
+                                  t('planning.invWithdrawalsHeader'),
+                                ),
+                              )}
+                          </Fragment>
+                        );
+                      })}
+                      {comparison.unassignedInvestmentInflows.actualYearTotal > 0 && (
+                        <tr className="border-b border-slate-800/60 hover:bg-slate-900/50">
+                          <th
+                            scope="row"
+                            className="sticky left-0 z-10 border-r border-slate-800/80 bg-slate-950 px-3 py-2 text-left text-xs font-medium text-slate-300"
+                          >
+                            {t('planning.uncategorizedInvWithdrawals')}
+                          </th>
+                          <td className="border-r border-slate-800/70 px-2 py-1.5 text-right font-mono text-[10px] text-slate-500">
+                            —
+                          </td>
+                          {comparison.unassignedInvestmentInflows.actualMonths.map((actual, idx) => (
+                            <td
+                              key={idx}
+                              className="border-r border-slate-800/40 px-1 py-1 text-right font-mono text-[11px] whitespace-nowrap"
+                            >
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openSyntheticDrilldown(
+                                    t('planning.uncategorizedInvWithdrawals'),
+                                    comparison.unassignedInvestmentInflows,
+                                    idx,
+                                  )
+                                }
+                                className="w-full rounded px-1.5 py-0.5 text-right text-emerald-300 hover:bg-slate-800/80"
+                              >
+                                {formatCompactGridNumber(actual)}
+                              </button>
+                            </td>
+                          ))}
+                          <td className="px-3 py-1.5 text-right font-mono text-xs font-semibold text-emerald-300">
+                            {formatCompactGridNumber(
+                              comparison.unassignedInvestmentInflows.actualYearTotal,
+                            )}
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  )}
+
+                {/* Debt Disbursements (+) Row in Execution / Comparison Mode */}
+                {viewMode !== 'plan' &&
+                  (typeFilter === 'all' || typeFilter === 'debt') &&
+                  (comparison.debtDisbursements.actualYearTotal > 0 ||
+                    comparison.debtDisbursements.plannedYearTotal > 0) && (
+                    <tr className="border-b border-slate-800 bg-sky-500/5 hover:bg-sky-500/10">
+                      <th
+                        scope="row"
+                        className="sticky left-0 z-10 border-r border-slate-800 bg-slate-950 px-3 py-2 text-left text-xs font-semibold text-sky-300"
+                      >
+                        {t('planning.debtDisbursementsRow')}
+                      </th>
+                      <td className="border-r border-slate-800 px-2 py-1.5 text-right font-mono text-[10px] text-slate-400">
+                        {formatCompactGridNumber(comparison.debtDisbursements.plannedYearTotal)}
+                      </td>
+                      {comparison.debtDisbursements.actualMonths.map((actual, idx) => (
+                        <td
+                          key={idx}
+                          className="border-r border-slate-800/40 px-1 py-1 text-right font-mono text-[11px] whitespace-nowrap"
+                        >
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openSyntheticDrilldown(
+                                t('planning.debtDisbursementsRow'),
+                                comparison.debtDisbursements,
+                                idx,
+                              )
+                            }
+                            className="w-full rounded px-1.5 py-0.5 text-right text-sky-300 hover:bg-slate-800/80"
+                          >
+                            {actual > 0 ? `+${formatCompactGridNumber(actual)}` : '—'}
+                          </button>
+                        </td>
+                      ))}
+                      <td className="px-3 py-1.5 text-right font-mono text-xs font-semibold text-sky-300">
+                        +{formatCompactGridNumber(comparison.debtDisbursements.actualYearTotal)}
+                      </td>
+                    </tr>
+                  )}
+
                 {typeFilter === 'all' && viewMode === 'plan' && (
                   <>
+                    <tr className="bg-slate-900/70">
+                      <th
+                        scope="row"
+                        className="sticky left-0 z-10 border-r border-t border-slate-800 bg-slate-900 px-3 py-2 text-left text-[11px] font-medium text-slate-300"
+                      >
+                        {t('planning.operatingFlowRow')}
+                      </th>
+                      <td className="border-r border-t border-slate-800 px-2 py-2 text-right text-[10px] text-slate-500">
+                        —
+                      </td>
+                      {summaries.monthlyOperatingNet.map((val, idx) => (
+                        <td
+                          key={idx}
+                          className={`border-r border-t border-slate-800 px-2 py-2 text-right font-mono text-[11px] whitespace-nowrap ${
+                            val > 0 ? 'text-emerald-300' : val < 0 ? 'text-rose-300' : 'text-slate-500'
+                          }`}
+                        >
+                          {formatSignedCompact(val)}
+                        </td>
+                      ))}
+                      <td
+                        className={`border-t border-slate-800 px-3 py-2 text-right font-mono text-xs font-semibold whitespace-nowrap ${
+                          summaries.annualOperatingNet >= 0 ? 'text-emerald-300' : 'text-rose-300'
+                        }`}
+                      >
+                        {formatSignedCompact(summaries.annualOperatingNet)}
+                      </td>
+                    </tr>
+
+                    <tr className="bg-slate-900/70">
+                      <th
+                        scope="row"
+                        className="sticky left-0 z-10 border-r border-t border-slate-800 bg-slate-900 px-3 py-2 text-left text-[11px] font-medium text-sky-300"
+                      >
+                        {t('planning.capitalFlowRow')}
+                      </th>
+                      <td className="border-r border-t border-slate-800 px-2 py-2 text-right text-[10px] text-slate-500">
+                        —
+                      </td>
+                      {summaries.monthlyCapitalNet.map((val, idx) => (
+                        <td
+                          key={idx}
+                          className={`border-r border-t border-slate-800 px-2 py-2 text-right font-mono text-[11px] whitespace-nowrap ${
+                            val > 0 ? 'text-sky-300' : val < 0 ? 'text-amber-300' : 'text-slate-500'
+                          }`}
+                        >
+                          {formatSignedCompact(val)}
+                        </td>
+                      ))}
+                      <td
+                        className={`border-t border-slate-800 px-3 py-2 text-right font-mono text-xs font-semibold whitespace-nowrap ${
+                          summaries.annualCapitalNet >= 0 ? 'text-sky-300' : 'text-amber-300'
+                        }`}
+                      >
+                        {formatSignedCompact(summaries.annualCapitalNet)}
+                      </td>
+                    </tr>
+
                     <tr className="bg-slate-900 font-semibold">
                       <th
                         scope="row"
@@ -1366,7 +1791,7 @@ export function PlanningPage() {
                                 : 'text-slate-500'
                           }`}
                         >
-                          {formatCompactGridNumber(val)}
+                          {formatSignedCompact(val)}
                         </td>
                       ))}
                       <td
@@ -1374,42 +1799,7 @@ export function PlanningPage() {
                           summaries.annualNetCashflow >= 0 ? 'text-emerald-300' : 'text-rose-300'
                         }`}
                       >
-                        {formatCompactGridNumber(summaries.annualNetCashflow)}
-                      </td>
-                    </tr>
-
-                    <tr className="bg-slate-900/70">
-                      <th
-                        scope="row"
-                        className="sticky left-0 z-10 border-r border-t border-slate-800 bg-slate-900 px-3 py-2 text-left text-[11px] font-medium text-sky-300"
-                      >
-                        {t('planning.savingsImpact')}
-                      </th>
-                      <td className="border-r border-t border-slate-800 px-2 py-2 text-right text-[10px] text-slate-500">
-                        —
-                      </td>
-                      {savingsProjection.savingsFlowMonths.map((val, idx) => (
-                        <td
-                          key={idx}
-                          className={`border-r border-t border-slate-800 px-2 py-2 text-right font-mono text-[11px] whitespace-nowrap ${
-                            val > 0
-                              ? 'text-sky-300'
-                              : val < 0
-                                ? 'text-amber-300'
-                                : 'text-slate-500'
-                          }`}
-                        >
-                          {formatSignedCompact(val)}
-                        </td>
-                      ))}
-                      <td
-                        className={`border-t border-slate-800 px-3 py-2 text-right font-mono text-xs font-semibold whitespace-nowrap ${
-                          savingsProjection.savingsFlowAnnual >= 0
-                            ? 'text-sky-300'
-                            : 'text-amber-300'
-                        }`}
-                      >
-                        {formatSignedCompact(savingsProjection.savingsFlowAnnual)}
+                        {formatSignedCompact(summaries.annualNetCashflow)}
                       </td>
                     </tr>
 
@@ -1458,40 +1848,136 @@ export function PlanningPage() {
                 )}
 
                 {typeFilter === 'all' && viewMode !== 'plan' && (
-                  <tr className="bg-slate-900 font-semibold">
-                    <th
-                      scope="row"
-                      className="sticky left-0 z-10 border-r border-t border-slate-700 bg-slate-900 px-3 py-2.5 text-left text-xs text-slate-100"
-                    >
-                      {t('planning.netActualCashflow')}
-                    </th>
-                    <td className="border-r border-t border-slate-700 px-2 py-2.5 text-right font-mono text-[10px] font-normal text-slate-400">
-                      {formatCompactGridNumber(comparison.plannedNetCashflowAnnual)}
-                    </td>
-                    {comparison.actualNetCashflowMonths.map((val, idx) => (
+                  <>
+                    <tr className="bg-slate-900/70">
+                      <th
+                        scope="row"
+                        className="sticky left-0 z-10 border-r border-t border-slate-800 bg-slate-900 px-3 py-2 text-left text-[11px] font-medium text-slate-300"
+                      >
+                        {t('planning.operatingFlowRow')}
+                      </th>
+                      <td className="border-r border-t border-slate-800 px-2 py-2 text-right font-mono text-[10px] text-slate-400">
+                        {formatSignedCompact(comparison.plannedOperatingNetAnnual)}
+                      </td>
+                      {comparison.actualOperatingNetMonths.map((val, idx) => (
+                        <td
+                          key={idx}
+                          className={`border-r border-t border-slate-800 px-2 py-2 text-right font-mono text-[11px] whitespace-nowrap ${
+                            val > 0 ? 'text-emerald-300' : val < 0 ? 'text-rose-300' : 'text-slate-500'
+                          }`}
+                        >
+                          {formatSignedCompact(val)}
+                        </td>
+                      ))}
                       <td
-                        key={idx}
-                        className={`border-r border-t border-slate-700 px-2 py-2.5 text-right font-mono text-[11px] whitespace-nowrap ${
-                          val > 0
+                        className={`border-t border-slate-800 px-3 py-2 text-right font-mono text-xs font-semibold whitespace-nowrap ${
+                          comparison.actualOperatingNetAnnual >= 0
                             ? 'text-emerald-300'
-                            : val < 0
-                              ? 'text-rose-300'
-                              : 'text-slate-500'
+                            : 'text-rose-300'
                         }`}
                       >
-                        {formatCompactGridNumber(val)}
+                        {formatSignedCompact(comparison.actualOperatingNetAnnual)}
                       </td>
-                    ))}
-                    <td
-                      className={`border-t border-slate-700 px-3 py-2.5 text-right font-mono text-xs whitespace-nowrap ${
-                        comparison.actualNetCashflowAnnual >= 0
-                          ? 'text-emerald-300'
-                          : 'text-rose-300'
-                      }`}
-                    >
-                      {formatCompactGridNumber(comparison.actualNetCashflowAnnual)}
-                    </td>
-                  </tr>
+                    </tr>
+
+                    <tr className="bg-slate-900/70">
+                      <th
+                        scope="row"
+                        className="sticky left-0 z-10 border-r border-t border-slate-800 bg-slate-900 px-3 py-2 text-left text-[11px] font-medium text-sky-300"
+                      >
+                        {t('planning.capitalFlowRow')}
+                      </th>
+                      <td className="border-r border-t border-slate-800 px-2 py-2 text-right font-mono text-[10px] text-slate-400">
+                        {formatSignedCompact(comparison.plannedCapitalNetAnnual)}
+                      </td>
+                      {comparison.actualCapitalNetMonths.map((val, idx) => (
+                        <td
+                          key={idx}
+                          className={`border-r border-t border-slate-800 px-2 py-2 text-right font-mono text-[11px] whitespace-nowrap ${
+                            val > 0 ? 'text-sky-300' : val < 0 ? 'text-amber-300' : 'text-slate-500'
+                          }`}
+                        >
+                          {formatSignedCompact(val)}
+                        </td>
+                      ))}
+                      <td
+                        className={`border-t border-slate-800 px-3 py-2 text-right font-mono text-xs font-semibold whitespace-nowrap ${
+                          comparison.actualCapitalNetAnnual >= 0 ? 'text-sky-300' : 'text-amber-300'
+                        }`}
+                      >
+                        {formatSignedCompact(comparison.actualCapitalNetAnnual)}
+                      </td>
+                    </tr>
+
+                    <tr className="bg-slate-900 font-semibold">
+                      <th
+                        scope="row"
+                        className="sticky left-0 z-10 border-r border-t border-slate-700 bg-slate-900 px-3 py-2.5 text-left text-xs text-slate-100"
+                      >
+                        {t('planning.netActualCashflow')}
+                      </th>
+                      <td className="border-r border-t border-slate-700 px-2 py-2.5 text-right font-mono text-[10px] font-normal text-slate-400">
+                        {formatSignedCompact(comparison.plannedNetCashflowAnnual)}
+                      </td>
+                      {comparison.actualNetCashflowMonths.map((val, idx) => (
+                        <td
+                          key={idx}
+                          className={`border-r border-t border-slate-700 px-2 py-2.5 text-right font-mono text-[11px] whitespace-nowrap ${
+                            val > 0
+                              ? 'text-emerald-300'
+                              : val < 0
+                                ? 'text-rose-300'
+                                : 'text-slate-500'
+                          }`}
+                        >
+                          {formatSignedCompact(val)}
+                        </td>
+                      ))}
+                      <td
+                        className={`border-t border-slate-700 px-3 py-2.5 text-right font-mono text-xs whitespace-nowrap ${
+                          comparison.actualNetCashflowAnnual >= 0
+                            ? 'text-emerald-300'
+                            : 'text-rose-300'
+                        }`}
+                      >
+                        {formatSignedCompact(comparison.actualNetCashflowAnnual)}
+                      </td>
+                    </tr>
+
+                    <tr className="bg-slate-950 font-semibold">
+                      <th
+                        scope="row"
+                        className="sticky left-0 z-10 border-r border-t border-slate-800 bg-slate-950 px-3 py-2.5 text-left text-xs text-emerald-300"
+                      >
+                        {t('planning.actualAccumulatedSavings')}
+                      </th>
+                      <td
+                        title={t('planning.startingPoolTitle')}
+                        className="border-r border-t border-slate-800 px-2 py-2.5 text-right font-mono text-[10px] font-normal text-slate-400 whitespace-nowrap"
+                      >
+                        {formatCompactGridNumber(annualLiquidSeries.openingYearSavings)}
+                      </td>
+                      {comparison.actualAccumulatedSavingsMonths.map((bal, idx) => (
+                        <td
+                          key={idx}
+                          className={`border-r border-t border-slate-800 px-2 py-2.5 text-right font-mono text-[11px] whitespace-nowrap ${
+                            bal < 0 ? 'text-rose-300' : 'text-slate-100'
+                          }`}
+                        >
+                          {formatCompactGridNumber(bal)}
+                        </td>
+                      ))}
+                      <td
+                        className={`border-t border-slate-800 px-3 py-2.5 text-right font-mono text-xs whitespace-nowrap ${
+                          (comparison.actualAccumulatedSavingsMonths[11] ?? 0) < 0
+                            ? 'text-rose-300'
+                            : 'text-emerald-300'
+                        }`}
+                      >
+                        {formatCompactGridNumber(comparison.actualAccumulatedSavingsMonths[11] ?? 0)}
+                      </td>
+                    </tr>
+                  </>
                 )}
               </tbody>
             </table>
@@ -1671,14 +2157,9 @@ export function PlanningPage() {
             <div className="flex items-start justify-between gap-3 border-b border-slate-800 px-5 py-4">
               <div>
                 <h1 id="drilldown-modal-title" className="text-sm font-semibold text-slate-100">
-                  {drilldown.category.name} · {monthLabelsFull[drilldown.month - 1]} {year}
+                  {drilldown.title} · {monthLabelsFull[drilldown.month - 1]} {year}
                 </h1>
-                <p className="mt-0.5 text-[11px] text-slate-400">
-                  {t('planning.drilldownSubtitle', {
-                    type: getCategoryTypeLabel(drilldown.category.type, locale),
-                    base: baseCurrency,
-                  })}
-                </p>
+                <p className="mt-0.5 text-[11px] text-slate-400">{drilldown.subtitle}</p>
               </div>
               <button
                 type="button"
@@ -1773,6 +2254,7 @@ export function PlanningPage() {
         transactions={transactions}
         exchangeRates={exchangeRates}
         monthlyClosings={monthlyClosings}
+        reconciliationCheckpoints={reconciliationCheckpoints}
         onClose={() => setCloseMonthTarget(null)}
         onSaved={(text) => setNotice({ kind: 'info', text })}
       />

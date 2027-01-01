@@ -27,8 +27,13 @@ import { useQuickAdd } from '../components/QuickAddContext';
 import { db } from '../db/database';
 import { softDeleteLocalRecord } from '../db/mutations';
 import { getMonthLabelFull } from '../domain/annualPlan';
+import { computeMonthlyLiquidCashflow } from '../domain/cashflow';
 import { formatAmount, formatRatePreview } from '../domain/decimal';
-import { indexMonthlyClosesForYear } from '../domain/monthlyClose';
+import {
+  buildMonthlyCloseSnapshot,
+  detectMonthlyClosingDrift,
+  indexMonthlyClosingsForYear,
+} from '../domain/monthlyClose';
 import {
   compareTransactionsByRecency,
   formatCategoryPath,
@@ -109,14 +114,40 @@ export function TransactionsPage() {
     [],
     [],
   );
-
-  const closesForYear = useMemo(
-    () => indexMonthlyClosesForYear(transactions, selectedYM.year),
-    [transactions, selectedYM.year],
+  const reconciliationCheckpoints = useLiveQuery(
+    () => db.reconciliationCheckpoints.filter((c) => c.deleted_at === null).toArray(),
+    [],
+    [],
   );
-  const isSelectedMonthClosed =
-    monthlyClosings.some((c) => c.year === selectedYM.year && c.month === selectedYM.month) ||
-    (closesForYear.get(selectedYM.month)?.length ?? 0) > 0;
+
+  const currentClosing = useMemo(
+    () => indexMonthlyClosingsForYear(monthlyClosings, selectedYM.year).get(selectedYM.month) ?? null,
+    [monthlyClosings, selectedYM.year, selectedYM.month],
+  );
+  const isSelectedMonthClosed = currentClosing !== null;
+
+  const closingDrift = useMemo(() => {
+    if (!currentClosing) return null;
+    const snap = buildMonthlyCloseSnapshot({
+      year: selectedYM.year,
+      month: selectedYM.month,
+      accounts,
+      transactions,
+      baseCurrency,
+      exchangeRates,
+      reconciliationCheckpoints,
+    });
+    return detectMonthlyClosingDrift(currentClosing, snap);
+  }, [
+    currentClosing,
+    selectedYM.year,
+    selectedYM.month,
+    accounts,
+    transactions,
+    baseCurrency,
+    exchangeRates,
+    reconciliationCheckpoints,
+  ]);
 
   const accountById = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
 
@@ -129,25 +160,17 @@ export function TransactionsPage() {
       .sort(compareTransactionsByRecency);
   }, [transactions, selectedYM]);
 
-  const monthlySummary = useMemo(() => {
-    let income = 0;
-    let expenses = 0;
-    let goalTransfers = 0;
-
-    for (const tx of monthTransactions) {
-      const baseVal = getTransactionBaseAmount(tx);
-      if (tx.type === 'income') income += baseVal;
-      else if (tx.type === 'expense') expenses += baseVal;
-      else if (tx.type === 'transfer' && tx.category_id !== null) goalTransfers += baseVal;
-    }
-
-    return {
-      income,
-      expenses,
-      net: income - expenses,
-      goalTransfers,
-    };
-  }, [monthTransactions]);
+  const monthlySummary = useMemo(
+    () =>
+      computeMonthlyLiquidCashflow(
+        selectedYM.year,
+        selectedYM.month,
+        accounts,
+        transactions,
+        baseCurrency,
+      ),
+    [selectedYM.year, selectedYM.month, accounts, transactions, baseCurrency],
+  );
 
   const filteredTransactions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -266,9 +289,17 @@ export function TransactionsPage() {
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-lg font-semibold text-slate-100">{t('transactions.title')}</h2>
               {isSelectedMonthClosed && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                    closingDrift?.hasDrift
+                      ? 'border-amber-500/40 bg-amber-500/15 text-amber-200'
+                      : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                  }`}
+                >
                   <CalendarCheck2 className="h-3 w-3" />
-                  {t('transactions.closedBadge')}
+                  {closingDrift?.hasDrift
+                    ? t('transactions.closedDriftBadge')
+                    : t('transactions.closedBadge')}
                 </span>
               )}
             </div>
@@ -310,9 +341,11 @@ export function TransactionsPage() {
               type="button"
               onClick={() => setCloseModalOpen(true)}
               className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
-                isSelectedMonthClosed
-                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
-                  : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-emerald-500/40 hover:text-emerald-300'
+                closingDrift?.hasDrift
+                  ? 'border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20'
+                  : isSelectedMonthClosed
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+                    : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-emerald-500/40 hover:text-emerald-300'
               }`}
             >
               <CalendarCheck2 className="h-3.5 w-3.5" />
@@ -367,19 +400,25 @@ export function TransactionsPage() {
             </p>
           </div>
           <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-            <p className="text-xs text-slate-400">{t('transactions.netCashflow')}</p>
+            <p className="text-xs text-slate-400">{t('transactions.capitalFlow')}</p>
             <p
               className={`mt-1 font-mono text-lg font-semibold ${
-                monthlySummary.net >= 0 ? 'text-emerald-300' : 'text-rose-300'
+                monthlySummary.capitalNet >= 0 ? 'text-sky-300' : 'text-amber-300'
               }`}
             >
-              {formatAmount(monthlySummary.net, 2, baseCurrency)}
+              {monthlySummary.capitalNet > 0 ? '+' : ''}
+              {formatAmount(monthlySummary.capitalNet, 2, baseCurrency)}
             </p>
           </div>
           <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-            <p className="text-xs text-slate-400">{t('transactions.goalTransfers')}</p>
-            <p className="mt-1 font-mono text-lg font-semibold text-sky-300">
-              {formatAmount(monthlySummary.goalTransfers, 2, baseCurrency)}
+            <p className="text-xs text-slate-400">{t('transactions.netCashflow')}</p>
+            <p
+              className={`mt-1 font-mono text-lg font-semibold ${
+                monthlySummary.netCashflow >= 0 ? 'text-emerald-300' : 'text-rose-300'
+              }`}
+            >
+              {monthlySummary.netCashflow > 0 ? '+' : ''}
+              {formatAmount(monthlySummary.netCashflow, 2, baseCurrency)}
             </p>
           </div>
         </div>
@@ -766,6 +805,7 @@ export function TransactionsPage() {
         transactions={transactions}
         exchangeRates={exchangeRates}
         monthlyClosings={monthlyClosings}
+        reconciliationCheckpoints={reconciliationCheckpoints}
         onClose={() => setCloseModalOpen(false)}
         onSaved={(msg) => setNotice(msg)}
       />

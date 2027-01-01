@@ -1,432 +1,529 @@
 import { describe, expect, it } from 'vitest';
-import type { Account, AnnualPlan, Category, MonthlyClosing, Transaction } from '../types/domain';
+import type {
+  Account,
+  AnnualPlan,
+  Category,
+  MonthlyClosing,
+  ReconciliationCheckpoint,
+  Transaction,
+} from '../types/domain';
 import {
-  buildMonthlyCloseBudgetReview,
-  buildMonthlyCloseLineItems,
-  buildMonthlyCloseTransaction,
-  computeAccumulatedBudgetSavings,
-  computeMonthlyCloseSummary,
-  computeMonthlyCloseTotals,
-  computeReservedSavingsByAccount,
-  computeTotalSavingsPoolInBase,
-  getNextYearMonth,
-  parseMonthlyCloseNote,
+  MONTHLY_CLOSE_SCHEMA_VERSION,
+  buildMonthlyCloseLineItemsV3,
+  buildMonthlyCloseRolloverReview,
+  buildMonthlyCloseSnapshot,
+  buildMonthlyClosingRecordV3,
+  buildUpdatedMonthlyClosingSnapshot,
+  computeTotalRolledOver,
+  detectMonthlyClosingDrift,
+  getRolloverLineKey,
+  indexMonthlyClosingsForYear,
   prepareMonthlyCloseRollovers,
   prepareRevertMonthlyCloseRollovers,
+  resolveRolloverDecision,
 } from './monthlyClose';
-import { computeAccountBalances } from './transactions';
 
-const bankAcc: Account = {
-  id: 'acc-bank',
-  user_id: 'u1',
-  name: 'Main Bank',
-  type: 'bank',
-  currency_unit: 'BOB',
-  precision: 2,
-  initial_balance: '1000.00',
-  is_archived: false,
-  created_at: '2026-01-01T00:00:00Z',
-  updated_at: '2026-01-01T00:00:00Z',
-  deleted_at: null,
-};
+const TS = '2026-01-01T00:00:00.000Z';
 
-const savAcc: Account = {
-  id: 'acc-sav',
-  user_id: 'u1',
-  name: 'Savings Account',
-  type: 'savings',
-  currency_unit: 'BOB',
-  precision: 2,
-  initial_balance: '500.00',
-  is_archived: false,
-  created_at: '2026-01-01T00:00:00Z',
-  updated_at: '2026-01-01T00:00:00Z',
-  deleted_at: null,
-};
-
-const categories: Category[] = [
-  {
-    id: 'cat-inc',
-    user_id: 'u1',
-    parent_id: null,
-    name: 'Salary',
-    type: 'income',
-    sort_order: 10,
-    is_archived: false,
-    created_at: '2026-01-01T00:00:00Z',
-    updated_at: '2026-01-01T00:00:00Z',
-    deleted_at: null,
-  },
-  {
-    id: 'cat-exp',
-    user_id: 'u1',
-    parent_id: null,
-    name: 'Rent',
-    type: 'expense',
-    sort_order: 10,
-    is_archived: false,
-    created_at: '2026-01-01T00:00:00Z',
-    updated_at: '2026-01-01T00:00:00Z',
-    deleted_at: null,
-  },
-  {
-    id: 'cat-sav',
-    user_id: 'u1',
-    parent_id: null,
-    name: 'General Savings',
-    type: 'savings',
-    sort_order: 10,
-    is_archived: false,
-    created_at: '2026-01-01T00:00:00Z',
-    updated_at: '2026-01-01T00:00:00Z',
-    deleted_at: null,
-  },
-];
-
-describe('monthlyClose domain engine', () => {
-  it('reserves surplus inside same bank account without altering balance for Cuadre', () => {
-    const built = buildMonthlyCloseTransaction({
-      userId: 'u1',
-      year: 2026,
-      month: 5,
-      direction: 'surplus',
-      mode: 'reserve_same_account',
-      bankAccount: bankAcc,
-      savingsCategoryId: 'cat-sav',
-      amount: '300',
-      date: '2026-05-31',
-      baseCurrency: 'BOB',
-      exchangeRates: [],
-    });
-
-    expect(built.error).toBeUndefined();
-    const tx = built.transaction!;
-    expect(tx.account_id).toBe(bankAcc.id);
-    expect(tx.to_account_id).toBe(bankAcc.id);
-    expect(tx.category_id).toBe('cat-sav');
-    expect(parseMonthlyCloseNote(tx.note)).toMatchObject({
-      year: 2026,
-      month: 5,
-      kind: 'reserve_surplus',
-    });
-
-    // Real bank balance remains 1000.00 for 1:1 reconciliation!
-    const balances = computeAccountBalances([bankAcc, savAcc], [tx]);
-    expect(balances.get(bankAcc.id)).toBe(1000);
-
-    // Reserved savings inside bank account is 300
-    const reserved = computeReservedSavingsByAccount([bankAcc, savAcc], categories, [tx]);
-    expect(reserved.get(bankAcc.id)).toBe(300);
-
-    // Total savings pool = 500 (savings acc) + 300 (reserved in bank) = 800
-    const pool = computeTotalSavingsPoolInBase([bankAcc, savAcc], categories, [tx], 'BOB', []);
-    expect(pool.total).toBe(800);
-    expect(pool.savingsAccountsTotal).toBe(500);
-    expect(pool.reservedInBankTotal).toBe(300);
-  });
-
-  it('draws from reserved savings on deficit month without faking income or expenses', () => {
-    const reserveTx = buildMonthlyCloseTransaction({
-      userId: 'u1',
-      year: 2026,
-      month: 5,
-      direction: 'surplus',
-      mode: 'reserve_same_account',
-      bankAccount: bankAcc,
-      savingsCategoryId: 'cat-sav',
-      amount: '400',
-      date: '2026-05-31',
-      baseCurrency: 'BOB',
-      exchangeRates: [],
-    }).transaction!;
-
-    const drawTx = buildMonthlyCloseTransaction({
-      userId: 'u1',
-      year: 2026,
-      month: 6,
-      direction: 'deficit',
-      mode: 'reserve_same_account',
-      bankAccount: bankAcc,
-      amount: '150',
-      date: '2026-06-30',
-      baseCurrency: 'BOB',
-      exchangeRates: [],
-    }).transaction!;
-
-    expect(drawTx.category_id).toBeNull();
-    const reserved = computeReservedSavingsByAccount(
-      [bankAcc],
-      categories,
-      [reserveTx, drawTx],
-    );
-    expect(reserved.get(bankAcc.id)).toBe(250);
-
-    const junSummary = computeMonthlyCloseSummary(2026, 6, categories, [reserveTx, drawTx]);
-    expect(junSummary.income).toBe(0);
-    expect(junSummary.expenses).toBe(0);
-    expect(junSummary.isClosed).toBe(true);
-  });
-
-  it('computes monthly summary and unallocated net cashflow', () => {
-    const txs: Transaction[] = [
-      {
-        id: 't1',
-        user_id: 'u1',
-        type: 'income',
-        account_id: 'acc-bank',
-        to_account_id: null,
-        category_id: 'cat-inc',
-        amount: '5000',
-        to_amount: null,
-        frozen_exchange_rate: '1',
-        implicit_rate: null,
-        transaction_date: '2026-07-01T12:00:00Z',
-        note: 'Paycheck',
-        recurring_template_id: null,
-        debt_profile_id: null,
-        debt_payment_group_id: null,
-        debt_component: null,
-        created_at: '2026-07-01T00:00:00Z',
-        updated_at: '2026-07-01T00:00:00Z',
-        deleted_at: null,
-      },
-      {
-        id: 't2',
-        user_id: 'u1',
-        type: 'expense',
-        account_id: 'acc-bank',
-        to_account_id: null,
-        category_id: 'cat-exp',
-        amount: '3200',
-        to_amount: null,
-        frozen_exchange_rate: '1',
-        implicit_rate: null,
-        transaction_date: '2026-07-05T12:00:00Z',
-        note: 'Rent',
-        recurring_template_id: null,
-        debt_profile_id: null,
-        debt_payment_group_id: null,
-        debt_component: null,
-        created_at: '2026-07-05T00:00:00Z',
-        updated_at: '2026-07-05T00:00:00Z',
-        deleted_at: null,
-      },
-    ];
-
-    const summary = computeMonthlyCloseSummary(2026, 7, categories, txs);
-    expect(summary.income).toBe(5000);
-    expect(summary.expenses).toBe(3200);
-    expect(summary.unallocatedNet).toBe(1800);
-    expect(summary.isClosed).toBe(false);
-  });
-});
-
-describe('category-by-category month-end closing', () => {
-  const expParent: Category = {
-    id: 'cat-living',
-    user_id: 'u1',
-    parent_id: null,
-    name: 'Living',
-    type: 'expense',
-    sort_order: 10,
-    is_archived: false,
-    created_at: '2026-01-01T00:00:00Z',
-    updated_at: '2026-01-01T00:00:00Z',
-    deleted_at: null,
-  };
-  const expFood: Category = {
-    id: 'cat-food',
-    user_id: 'u1',
-    parent_id: 'cat-living',
-    name: 'Food',
-    type: 'expense',
-    sort_order: 10,
-    is_archived: false,
-    created_at: '2026-01-01T00:00:00Z',
-    updated_at: '2026-01-01T00:00:00Z',
-    deleted_at: null,
-  };
-  const expTransport: Category = {
-    id: 'cat-transport',
-    user_id: 'u1',
-    parent_id: 'cat-living',
-    name: 'Transport',
-    type: 'expense',
-    sort_order: 20,
-    is_archived: false,
-    created_at: '2026-01-01T00:00:00Z',
-    updated_at: '2026-01-01T00:00:00Z',
-    deleted_at: null,
-  };
-  const expMedicalParent: Category = {
-    id: 'cat-medical-parent',
-    user_id: 'u1',
-    parent_id: null,
-    name: 'Medical',
-    type: 'expense',
-    sort_order: 30,
-    is_archived: false,
-    created_at: '2026-01-01T00:00:00Z',
-    updated_at: '2026-01-01T00:00:00Z',
-    deleted_at: null,
-  };
-  const expUnplanned: Category = {
-    id: 'cat-unplanned',
-    user_id: 'u1',
-    parent_id: 'cat-medical-parent',
-    name: 'Medical',
-    type: 'expense',
-    sort_order: 10,
-    is_archived: false,
-    created_at: '2026-01-01T00:00:00Z',
-    updated_at: '2026-01-01T00:00:00Z',
-    deleted_at: null,
-  };
-  const allCats = [...categories, expParent, expFood, expTransport, expMedicalParent, expUnplanned];
-
-  const makeTx = (id: string, type: Transaction['type'], catId: string, amount: string, date: string): Transaction => ({
+function makeAccount(
+  id: string,
+  name: string,
+  type: Account['type'],
+  initialBalance = '0.00',
+  currency = 'BOB',
+): Account {
+  return {
     id,
     user_id: 'u1',
+    name,
     type,
+    currency_unit: currency,
+    precision: 2,
+    initial_balance: initialBalance,
+    is_archived: false,
+    created_at: TS,
+    updated_at: TS,
+    deleted_at: null,
+  };
+}
+
+function makeCat(
+  id: string,
+  name: string,
+  type: Category['type'],
+  parentId: string | null = null,
+  sortOrder = 10,
+): Category {
+  return {
+    id,
+    user_id: 'u1',
+    parent_id: parentId,
+    name,
+    type,
+    sort_order: sortOrder,
+    is_archived: false,
+    created_at: TS,
+    updated_at: TS,
+    deleted_at: null,
+  };
+}
+
+function makePlan(
+  id: string,
+  categoryId: string,
+  year: number,
+  month: number,
+  amount: string,
+  flowDirection: AnnualPlan['flow_direction'] = 'default',
+  isOverride = false,
+): AnnualPlan {
+  return {
+    id,
+    user_id: 'u1',
+    category_id: categoryId,
+    year,
+    month,
+    planned_amount: amount,
+    is_override: isOverride,
+    flow_direction: flowDirection,
+    created_at: TS,
+    updated_at: TS,
+    deleted_at: null,
+  };
+}
+
+function makeTx(overrides: Partial<Transaction>): Transaction {
+  return {
+    id: crypto.randomUUID(),
+    user_id: 'u1',
+    type: 'expense',
     account_id: 'acc-bank',
     to_account_id: null,
-    category_id: catId,
-    amount,
+    category_id: null,
+    amount: '0.00',
     to_amount: null,
-    frozen_exchange_rate: '1',
+    frozen_exchange_rate: '1.00000000',
     implicit_rate: null,
-    transaction_date: `${date}T12:00:00Z`,
+    transaction_date: '2026-03-15T12:00:00.000Z',
     note: '',
     recurring_template_id: null,
-    debt_profile_id: null,
-    debt_payment_group_id: null,
-    debt_component: null,
-    created_at: `${date}T12:00:00Z`,
-    updated_at: `${date}T12:00:00Z`,
+    created_at: TS,
+    updated_at: TS,
     deleted_at: null,
-  });
+    ...overrides,
+  };
+}
 
-  it('classifies underspent, overspent, and unplanned expenses and computes split totals', () => {
-    const plans: AnnualPlan[] = [
-      { id: 'p-food', user_id: 'u1', category_id: 'cat-food', year: 2026, month: 12, planned_amount: '500.00', is_override: false, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', deleted_at: null },
-      { id: 'p-tr', user_id: 'u1', category_id: 'cat-transport', year: 2026, month: 12, planned_amount: '200.00', is_override: false, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', deleted_at: null },
-      { id: 'p-inc', user_id: 'u1', category_id: 'cat-inc', year: 2026, month: 12, planned_amount: '3000.00', is_override: false, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', deleted_at: null },
-    ];
+describe('monthlyClose V3 domain engine', () => {
+  const bank = makeAccount('acc-bank', 'Bank', 'bank', '2000.00');
+  const cash = makeAccount('acc-cash', 'Cash', 'cash', '500.00');
+  const inv = makeAccount('acc-inv', 'Brokerage', 'investment', '1000.00');
+  const debt = makeAccount('acc-debt', 'Credit Card', 'debt', '300.00');
+  const accounts = [bank, cash, inv, debt];
+
+  const incP = makeCat('p-inc', 'Income', 'income');
+  const incSal = makeCat('c-sal', 'Salary', 'income', incP.id);
+  const expP = makeCat('p-exp', 'Living', 'expense');
+  const expRent = makeCat('c-rent', 'Rent', 'expense', expP.id, 10);
+  const expFood = makeCat('c-food', 'Food', 'expense', expP.id, 20);
+  const invP = makeCat('p-inv', 'Investments', 'investment');
+  const invEtf = makeCat('c-etf', 'ETF', 'investment', invP.id);
+  const debtP = makeCat('p-debt', 'Debts', 'debt');
+  const debtCard = makeCat('c-card', 'Card Payment', 'debt', debtP.id);
+  const savP = makeCat('p-sav', 'Savings', 'savings');
+  const savEf = makeCat('c-ef', 'Emergency', 'savings', savP.id);
+  const categories = [
+    incP,
+    incSal,
+    expP,
+    expRent,
+    expFood,
+    invP,
+    invEtf,
+    debtP,
+    debtCard,
+    savP,
+    savEf,
+  ];
+
+  it('builds an exact real-cashflow snapshot including operating & capital flows while excluding valuations and credit-card purchases', () => {
     const txs: Transaction[] = [
-      makeTx('tx-inc', 'income', 'cat-inc', '3100', '2026-12-01'),
-      makeTx('tx-food', 'expense', 'cat-food', '300', '2026-12-10'), // underspent +200
-      makeTx('tx-tr', 'expense', 'cat-transport', '260', '2026-12-15'), // overspent -60
-      makeTx('tx-med', 'expense', 'cat-unplanned', '40', '2026-12-20'), // unplanned -40
+      // February activity -> sets March opening savings: 2500 + 1000 = 3500
+      makeTx({
+        type: 'income',
+        account_id: bank.id,
+        category_id: incSal.id,
+        amount: '1000.00',
+        transaction_date: '2026-02-10T12:00:00.000Z',
+      }),
+      // March operating: +5000 salary, -1800 rent (liquid), -400 food on credit card (non-liquid!)
+      makeTx({
+        type: 'income',
+        account_id: bank.id,
+        category_id: incSal.id,
+        amount: '5000.00',
+        transaction_date: '2026-03-01T12:00:00.000Z',
+      }),
+      makeTx({
+        type: 'expense',
+        account_id: bank.id,
+        category_id: expRent.id,
+        amount: '1800.00',
+        transaction_date: '2026-03-05T12:00:00.000Z',
+      }),
+      makeTx({
+        type: 'expense',
+        account_id: debt.id,
+        category_id: expFood.id,
+        amount: '400.00',
+        transaction_date: '2026-03-08T12:00:00.000Z',
+      }),
+      // March capital: +1000 debt disbursement, -500 debt payment, -1200 inv contribution, +300 inv withdrawal
+      makeTx({
+        type: 'transfer',
+        account_id: debt.id,
+        to_account_id: bank.id,
+        amount: '1000.00',
+        to_amount: '1000.00',
+        transaction_date: '2026-03-10T12:00:00.000Z',
+      }),
+      makeTx({
+        type: 'transfer',
+        account_id: bank.id,
+        to_account_id: debt.id,
+        category_id: debtCard.id,
+        amount: '500.00',
+        to_amount: '500.00',
+        transaction_date: '2026-03-12T12:00:00.000Z',
+      }),
+      makeTx({
+        type: 'transfer',
+        account_id: bank.id,
+        to_account_id: inv.id,
+        category_id: invEtf.id,
+        amount: '1200.00',
+        to_amount: '1200.00',
+        transaction_date: '2026-03-14T12:00:00.000Z',
+      }),
+      makeTx({
+        type: 'transfer',
+        account_id: inv.id,
+        to_account_id: bank.id,
+        category_id: invEtf.id,
+        amount: '300.00',
+        to_amount: '300.00',
+        transaction_date: '2026-03-20T12:00:00.000Z',
+      }),
+      // Neutral bank -> cash transfer (0 impact)
+      makeTx({
+        type: 'transfer',
+        account_id: bank.id,
+        to_account_id: cash.id,
+        amount: '250.00',
+        to_amount: '250.00',
+        transaction_date: '2026-03-22T12:00:00.000Z',
+      }),
+      // Market valuation on brokerage (0 impact on liquidity!)
+      makeTx({
+        type: 'valuation',
+        account_id: inv.id,
+        amount: '999.00',
+        transaction_date: '2026-03-28T12:00:00.000Z',
+      }),
     ];
 
-    const review = buildMonthlyCloseBudgetReview(2026, 12, allCats, plans, txs);
-    expect(review.reference.incomePlanned).toBe(3000);
-    expect(review.reference.incomeActual).toBe(3100);
-    // Parent container 'Living' is skipped because it has children and no direct plan/tx
-    expect(review.lines.map((l) => l.categoryId)).toEqual(['cat-food', 'cat-transport', 'cat-unplanned']);
+    const checkpoints: ReconciliationCheckpoint[] = [
+      {
+        id: 'cp-bank',
+        user_id: 'u1',
+        account_id: bank.id,
+        reconciled_at: '2026-03-30T12:00:00.000Z',
+        system_balance: '5800.00',
+        actual_balance: '5800.00',
+        difference: '0.00',
+        adjustment_transaction_id: null,
+        note: '',
+        created_at: TS,
+        updated_at: TS,
+        deleted_at: null,
+      },
+      {
+        id: 'cp-cash',
+        user_id: 'u1',
+        account_id: cash.id,
+        reconciled_at: '2026-03-30T12:00:00.000Z',
+        system_balance: '750.00',
+        actual_balance: '750.00',
+        difference: '0.00',
+        adjustment_transaction_id: null,
+        note: '',
+        created_at: TS,
+        updated_at: TS,
+        deleted_at: null,
+      },
+    ];
 
-    const totals = computeMonthlyCloseTotals(review.lines, {
-      'cat-food': { action: 'split', toSavingsAmount: 120 }, // 120 savings, 80 rollover
+    const snap = buildMonthlyCloseSnapshot({
+      year: 2026,
+      month: 3,
+      accounts,
+      transactions: txs,
+      baseCurrency: 'BOB',
+      exchangeRates: [],
+      reconciliationCheckpoints: checkpoints,
+      now: new Date('2026-03-31T12:00:00.000Z'),
     });
-    expect(totals.totalSavedFromBudget).toBe(120);
-    expect(totals.totalRolledOver).toBe(80);
-    expect(totals.totalDrawnFromSavings).toBe(100); // 60 + 40
-    expect(totals.netResult).toBe(20); // 120 - 100
+
+    expect(snap.openingSavings).toBe(3500);
+    expect(snap.cashflow.income).toBe(5000);
+    expect(snap.cashflow.expenses).toBe(1800); // Credit card 400 excluded from liquid cashflow
+    expect(snap.cashflow.operatingNet).toBe(3200);
+    expect(snap.cashflow.debtInflows).toBe(1000);
+    expect(snap.cashflow.debtOutflows).toBe(500);
+    expect(snap.cashflow.investmentInflows).toBe(300);
+    expect(snap.cashflow.investmentOutflows).toBe(1200);
+    expect(snap.cashflow.capitalNet).toBe(-400); // 1000 - 500 + 300 - 1200
+    expect(snap.cashflow.netCashflow).toBe(2800); // 3200 - 400
+    expect(snap.fxRevaluation).toBe(0);
+    expect(snap.closingSavings).toBe(6300); // 3500 + 2800
+    expect(snap.reconciliationStatus.allFresh).toBe(true);
   });
 
-  it('rolls over December surplus into January of next year and reverts cleanly on reopen', () => {
-    expect(getNextYearMonth(2026, 12)).toEqual({ year: 2027, month: 1 });
-    expect(getNextYearMonth(2026, 5)).toEqual({ year: 2026, month: 6 });
+  it('builds pending rollover review across all 5 groups and supports full & partial rollovers across year boundary', () => {
+    const plans: AnnualPlan[] = [
+      makePlan('p-sal-12', incSal.id, 2026, 12, '5000.00'),
+      makePlan('p-rent-12', expRent.id, 2026, 12, '2000.00'),
+      makePlan('p-food-12', expFood.id, 2026, 12, '800.00'),
+      makePlan('p-etf-out-12', invEtf.id, 2026, 12, '1000.00', 'default'),
+      makePlan('p-etf-in-12', invEtf.id, 2026, 12, '600.00', 'inflow'),
+      makePlan('p-debt-12', debtCard.id, 2026, 12, '500.00'),
+      // Savings category must be ignored in rollovers
+      makePlan('p-sav-12', savEf.id, 2026, 12, '400.00'),
+      // Existing Jan 2027 plan for Rent (will be incremented)
+      makePlan('p-rent-jan', expRent.id, 2027, 1, '2000.00', 'default', false),
+    ];
 
-    const existingJanPlan: AnnualPlan = {
-      id: 'p-food-jan27',
-      user_id: 'u1',
-      category_id: 'cat-food',
-      year: 2027,
-      month: 1,
-      planned_amount: '500.00',
-      is_override: false,
-      created_at: '2026-12-01T00:00:00Z',
-      updated_at: '2026-12-01T00:00:00Z',
-      deleted_at: null,
+    const txs: Transaction[] = [
+      makeTx({
+        type: 'income',
+        account_id: bank.id,
+        category_id: incSal.id,
+        amount: '3500.00', // 1500 pending income
+        transaction_date: '2026-12-05T12:00:00.000Z',
+      }),
+      makeTx({
+        type: 'expense',
+        account_id: bank.id,
+        category_id: expRent.id,
+        amount: '1500.00', // 500 pending rent
+        transaction_date: '2026-12-06T12:00:00.000Z',
+      }),
+      makeTx({
+        type: 'expense',
+        account_id: bank.id,
+        category_id: expFood.id,
+        amount: '950.00', // overspent -> NOT pending
+        transaction_date: '2026-12-10T12:00:00.000Z',
+      }),
+      makeTx({
+        type: 'transfer',
+        account_id: bank.id,
+        to_account_id: inv.id,
+        category_id: invEtf.id,
+        amount: '600.00', // 400 pending contribution
+        to_amount: '600.00',
+        transaction_date: '2026-12-12T12:00:00.000Z',
+      }),
+      makeTx({
+        type: 'transfer',
+        account_id: inv.id,
+        to_account_id: bank.id,
+        category_id: invEtf.id,
+        amount: '100.00', // 500 pending withdrawal
+        to_amount: '100.00',
+        transaction_date: '2026-12-14T12:00:00.000Z',
+      }),
+      makeTx({
+        type: 'transfer',
+        account_id: bank.id,
+        to_account_id: debt.id,
+        category_id: debtCard.id,
+        amount: '200.00', // 300 pending debt payment
+        to_amount: '200.00',
+        transaction_date: '2026-12-15T12:00:00.000Z',
+      }),
+    ];
+
+    const review = buildMonthlyCloseRolloverReview({
+      year: 2026,
+      month: 12,
+      categories,
+      annualPlans: plans,
+      transactions: txs,
+      accounts,
+      baseCurrency: 'BOB',
+    });
+
+    expect(review.lines.map((l) => l.groupKey)).toEqual([
+      'income',
+      'expense',
+      'investment_outflow',
+      'investment_inflow',
+      'debt',
+    ]);
+    expect(review.lines.map((l) => l.pending)).toEqual([1500, 500, 400, 500, 300]);
+
+    // Decisions: partial income (1000 of 1500), full rent (500), full inv inflow (500), discard rest
+    const decisions = {
+      [getRolloverLineKey(incSal.id, 'default')]: { action: 'rollover' as const, amount: 1000 },
+      [getRolloverLineKey(expRent.id, 'default')]: { action: 'rollover' as const, amount: 9999 }, // clamped to 500
+      [getRolloverLineKey(invEtf.id, 'inflow')]: { action: 'rollover' as const, amount: 500 },
     };
 
-    const review = buildMonthlyCloseBudgetReview(
-      2026,
-      12,
-      allCats,
-      [
-        { id: 'p-food-dec', user_id: 'u1', category_id: 'cat-food', year: 2026, month: 12, planned_amount: '500.00', is_override: false, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', deleted_at: null },
-        { id: 'p-tr-dec', user_id: 'u1', category_id: 'cat-transport', year: 2026, month: 12, planned_amount: '150.00', is_override: false, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', deleted_at: null },
-        existingJanPlan,
-      ],
-      [
-        makeTx('tx-food', 'expense', 'cat-food', '400', '2026-12-10'), // +100
-        makeTx('tx-tr', 'expense', 'cat-transport', '100', '2026-12-10'), // +50
-      ],
-    );
-
-    const items = buildMonthlyCloseLineItems(review.lines, {
-      'cat-food': { action: 'rollover', toSavingsAmount: 0 },
-      'cat-transport': { action: 'rollover', toSavingsAmount: 0 },
+    expect(resolveRolloverDecision(500, decisions[getRolloverLineKey(expRent.id, 'default')])).toEqual({
+      action: 'rollover',
+      toRollover: 500,
+    });
+    expect(computeTotalRolledOver(review.lines, decisions)).toEqual({
+      totalRolledOver: 2000,
+      rolledCount: 3,
     });
 
+    const items = buildMonthlyCloseLineItemsV3(review.lines, decisions);
     const { plansToSave, itemsWithMeta } = prepareMonthlyCloseRollovers(
       'u1',
       2026,
       12,
       items,
-      [existingJanPlan],
-      '2026-12-31T23:00:00Z',
+      plans,
+      '2026-12-31T23:00:00.000Z',
     );
-    expect(plansToSave).toHaveLength(2);
-    const updatedFood = plansToSave.find((p) => p.category_id === 'cat-food')!;
-    expect(updatedFood.id).toBe('p-food-jan27');
-    expect(updatedFood.planned_amount).toBe('600.00');
-    expect(updatedFood.is_override).toBe(true);
 
-    const createdTr = plansToSave.find((p) => p.category_id === 'cat-transport')!;
-    expect(createdTr.year).toBe(2027);
-    expect(createdTr.month).toBe(1);
-    expect(createdTr.planned_amount).toBe('50.00');
+    expect(plansToSave).toHaveLength(3);
+    // Rent existed in Jan 2027 (2000) -> incremented to 2500
+    const rentJan = plansToSave.find((p) => p.category_id === expRent.id)!;
+    expect(rentJan.id).toBe('p-rent-jan');
+    expect(rentJan.year).toBe(2027);
+    expect(rentJan.month).toBe(1);
+    expect(rentJan.planned_amount).toBe('2500.00');
+    expect(rentJan.is_override).toBe(true);
 
-    const closing: MonthlyClosing = {
-      id: 'mc-dec26',
-      user_id: 'u1',
+    // Investment inflow was created fresh in Jan 2027 with flow_direction = 'inflow'
+    const invInJan = plansToSave.find((p) => p.category_id === invEtf.id)!;
+    expect(invInJan.flow_direction).toBe('inflow');
+    expect(invInJan.planned_amount).toBe('500.00');
+    expect(invInJan.year).toBe(2027);
+    expect(invInJan.month).toBe(1);
+
+    // Build V3 closing record & test reopen revert
+    const snapshot = buildMonthlyCloseSnapshot({
       year: 2026,
       month: 12,
-      base_currency: 'BOB',
-      total_saved_from_budget: '0.00',
-      total_rolled_over: '150.00',
-      total_drawn_from_savings: '0.00',
-      net_result: '0.00',
-      items_json: itemsWithMeta,
-      savings_transaction_id: null,
-      note: '',
-      closed_at: '2026-12-31T23:00:00Z',
-      created_at: '2026-12-31T23:00:00Z',
-      updated_at: '2026-12-31T23:00:00Z',
-      deleted_at: null,
-    };
+      accounts,
+      transactions: txs,
+      baseCurrency: 'BOB',
+      exchangeRates: [],
+    });
+    const closing = buildMonthlyClosingRecordV3({
+      userId: 'u1',
+      baseCurrency: 'BOB',
+      snapshot,
+      itemsWithMeta,
+      totalRolledOver: 2000,
+      note: 'Year-end close',
+    });
 
-    const reverted = prepareRevertMonthlyCloseRollovers(closing, plansToSave, '2027-01-01T00:00:00Z');
+    expect(closing.schema_version).toBe(MONTHLY_CLOSE_SCHEMA_VERSION);
+    expect(closing.savings_transaction_id).toBeNull();
+    expect(closing.total_rolled_over).toBe('2000.00');
+
+    const allPlansAfterClose = [
+      ...plans.filter((p) => p.id !== 'p-rent-jan'),
+      ...plansToSave,
+    ];
+    const reverted = prepareRevertMonthlyCloseRollovers(closing, allPlansAfterClose);
     expect(reverted.plansToSave).toHaveLength(1);
-    expect(reverted.plansToSave[0].id).toBe('p-food-jan27');
-    expect(reverted.plansToSave[0].planned_amount).toBe('500.00');
+    expect(reverted.plansToSave[0].id).toBe('p-rent-jan');
+    expect(reverted.plansToSave[0].planned_amount).toBe('2000.00');
     expect(reverted.plansToSave[0].is_override).toBe(false);
-    expect(reverted.planIdsToSoftDelete).toEqual([createdTr.id]);
+    // Income and investment inflow plans were newly created -> soft-deleted on reopen
+    expect(reverted.planIdsToSoftDelete).toHaveLength(2);
   });
 
-  it('accumulates net results chronologically across months', () => {
-    const closings: MonthlyClosing[] = [
-      { id: 'c1', user_id: 'u1', year: 2026, month: 10, base_currency: 'BOB', total_saved_from_budget: '200.00', total_rolled_over: '0.00', total_drawn_from_savings: '50.00', net_result: '150.00', items_json: [], savings_transaction_id: null, note: '', closed_at: '2026-10-31T00:00:00Z', created_at: '2026-10-31T00:00:00Z', updated_at: '2026-10-31T00:00:00Z', deleted_at: null },
-      { id: 'c2', user_id: 'u1', year: 2026, month: 11, base_currency: 'BOB', total_saved_from_budget: '20.00', total_rolled_over: '0.00', total_drawn_from_savings: '70.00', net_result: '-50.00', items_json: [], savings_transaction_id: null, note: '', closed_at: '2026-11-30T00:00:00Z', created_at: '2026-11-30T00:00:00Z', updated_at: '2026-11-30T00:00:00Z', deleted_at: null },
-      { id: 'c3', user_id: 'u1', year: 2026, month: 12, base_currency: 'BOB', total_saved_from_budget: '80.00', total_rolled_over: '0.00', total_drawn_from_savings: '0.00', net_result: '80.00', items_json: [], savings_transaction_id: null, note: '', closed_at: '2026-12-31T00:00:00Z', created_at: '2026-12-31T00:00:00Z', updated_at: '2026-12-31T00:00:00Z', deleted_at: null },
+  it('detects post-close drift, refreshes snapshot without losing rollovers, and flags legacy V2 closings', () => {
+    const initialTxs: Transaction[] = [
+      makeTx({
+        type: 'income',
+        account_id: bank.id,
+        category_id: incSal.id,
+        amount: '3000.00',
+        transaction_date: '2026-04-05T12:00:00.000Z',
+      }),
     ];
 
-    const decAcc = computeAccumulatedBudgetSavings(closings, 2026, 12);
-    expect(decAcc.previousAccumulated).toBe(100); // 150 - 50
-    expect(decAcc.currentClosing?.id).toBe('c3');
-    expect(decAcc.allTimeAccumulated).toBe(180); // 150 - 50 + 80
+    const snap1 = buildMonthlyCloseSnapshot({
+      year: 2026,
+      month: 4,
+      accounts,
+      transactions: initialTxs,
+      baseCurrency: 'BOB',
+      exchangeRates: [],
+    });
+    const closing = buildMonthlyClosingRecordV3({
+      userId: 'u1',
+      baseCurrency: 'BOB',
+      snapshot: snap1,
+      itemsWithMeta: [],
+      totalRolledOver: 250,
+    });
+
+    expect(detectMonthlyClosingDrift(closing, snap1).hasDrift).toBe(false);
+
+    // Add a late expense to April after closing
+    const updatedTxs: Transaction[] = [
+      ...initialTxs,
+      makeTx({
+        type: 'expense',
+        account_id: bank.id,
+        category_id: expFood.id,
+        amount: '200.00',
+        transaction_date: '2026-04-28T12:00:00.000Z',
+      }),
+    ];
+    const snap2 = buildMonthlyCloseSnapshot({
+      year: 2026,
+      month: 4,
+      accounts,
+      transactions: updatedTxs,
+      baseCurrency: 'BOB',
+      exchangeRates: [],
+    });
+
+    const drift = detectMonthlyClosingDrift(closing, snap2);
+    expect(drift.hasDrift).toBe(true);
+    expect(drift.isLegacy).toBe(false);
+    expect(drift.netDelta).toBe(-200);
+    expect(drift.closingDelta).toBe(-200);
+
+    // Refresh updates snapshot numbers and preserves total_rolled_over
+    const refreshed = buildUpdatedMonthlyClosingSnapshot(closing, snap2);
+    expect(refreshed.net_result).toBe('2800.00');
+    expect(refreshed.closing_savings).toBe('5300.00');
+    expect(refreshed.total_rolled_over).toBe('250.00');
+    expect(detectMonthlyClosingDrift(refreshed, snap2).hasDrift).toBe(false);
+
+    // Legacy V2 closing is always flagged as legacy drift
+    const legacyV2: MonthlyClosing = {
+      ...closing,
+      schema_version: 2,
+      closing_savings: undefined,
+    };
+    const legacyDrift = detectMonthlyClosingDrift(legacyV2, snap2);
+    expect(legacyDrift.isLegacy).toBe(true);
+    expect(legacyDrift.hasDrift).toBe(true);
+
+    // Indexing closings picks newest active record per month
+    const indexed = indexMonthlyClosingsForYear([closing, refreshed], 2026);
+    expect(indexed.get(4)?.net_result).toBe('2800.00');
   });
 });

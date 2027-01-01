@@ -151,8 +151,9 @@ describe('annualPlan domain logic', () => {
 
     expect(summary.annualIncome).toBe(36000);
     expect(summary.annualExpenses).toBe(14400);
-    expect(summary.annualAllocations).toBe(6000);
-    expect(summary.annualNetCashflow).toBe(15600);
+    // Savings categories represent liquid-to-liquid allocations and do NOT reduce net liquid cashflow
+    expect(summary.annualAllocations).toBe(0);
+    expect(summary.annualNetCashflow).toBe(21600);
     expect(summary.byType.expense.rows[0].hasChildren).toBe(true);
     expect(summary.byType.expense.rows[0].months[0]).toBe(1200);
     // Childless parent stays a non-editable grouper with zero total
@@ -160,6 +161,61 @@ describe('annualPlan domain logic', () => {
     expect(summary.byType.expense.rows[1].hasChildren).toBe(true);
     expect(summary.byType.expense.rows[1].children).toHaveLength(0);
     expect(summary.byType.expense.rows[1].yearTotal).toBe(0);
+  });
+
+  it('tracks directional investment withdrawals (+), contributions (−), and debt payments (−) in capital net', () => {
+    const categories: Category[] = [
+      makeCat('inc-p', 'Income', 'income', null, 10),
+      makeCat('inc-sal', 'Salary', 'income', 'inc-p', 10),
+      makeCat('exp-p', 'Living', 'expense', null, 10),
+      makeCat('exp-rent', 'Rent', 'expense', 'exp-p', 10),
+      makeCat('inv-p', 'Portfolio', 'investment', null, 10),
+      makeCat('inv-etf', 'ETF', 'investment', 'inv-p', 10),
+      makeCat('debt-p', 'Loans', 'debt', null, 10),
+      makeCat('debt-car', 'Car Loan', 'debt', 'debt-p', 10),
+    ];
+
+    const plans: AnnualPlan[] = [
+      ...buildDefaultPlanBatch({ userId: 'u1', categoryId: 'inc-sal', year: 2026, amount: '5000', existingPlans: [] }),
+      ...buildDefaultPlanBatch({ userId: 'u1', categoryId: 'exp-rent', year: 2026, amount: '2000', existingPlans: [] }),
+      ...buildDefaultPlanBatch({
+        userId: 'u1',
+        categoryId: 'inv-etf',
+        year: 2026,
+        amount: '600',
+        existingPlans: [],
+        flowDirection: 'default',
+      }),
+      buildMonthOverrideRecord({
+        userId: 'u1',
+        categoryId: 'inv-etf',
+        year: 2026,
+        month: 6,
+        amount: '1500',
+        flowDirection: 'inflow',
+      }),
+      ...buildDefaultPlanBatch({ userId: 'u1', categoryId: 'debt-car', year: 2026, amount: '400', existingPlans: [] }),
+    ];
+
+    const defaultIndex = buildAnnualPlanIndex(plans, 2026, 'default');
+    const inflowIndex = buildAnnualPlanIndex(plans, 2026, 'inflow');
+    const summary = computeAnnualGridSummaries(categories, defaultIndex, {
+      inflowPlanIndex: inflowIndex,
+    });
+
+    // Jan (index 0): Operating = 5000 - 2000 = +3000; Capital = -600 - 400 = -1000; Net = +2000
+    expect(summary.monthlyOperatingNet[0]).toBe(3000);
+    expect(summary.monthlyCapitalNet[0]).toBe(-1000);
+    expect(summary.monthlyNetCashflow[0]).toBe(2000);
+
+    // Jun (index 5): Operating = +3000; Capital = +1500 - 600 - 400 = +500; Net = +3500
+    expect(summary.investmentInflows.monthlyTotals[5]).toBe(1500);
+    expect(summary.monthlyCapitalNet[5]).toBe(500);
+    expect(summary.monthlyNetCashflow[5]).toBe(3500);
+
+    // Annual capital net: 1500 - (600*12) - (400*12) = 1500 - 7200 - 4800 = -10500
+    expect(summary.annualCapitalNet).toBe(-10500);
+    expect(summary.annualNetCashflow).toBe(36000 - 10500);
   });
 
   it('copies plans from previous year without overwriting existing cells by default', () => {
@@ -233,7 +289,7 @@ describe('annualPlan domain logic', () => {
     const index = buildAnnualPlanIndex(plans, 2026);
     const summaries = computeAnnualGridSummaries(categories, index);
 
-    // Starting savings pool = 500; monthly flow = sav(100) + net(1000-1200-100 = -300) = -200/mo
+    // Starting liquid savings = 500; monthly net flow = 1000 - 1200 = -200/mo (savings category is neutral)
     const proj = computePlannedSavingsProjection(500, summaries);
     expect(proj.projectedBalanceMonths[0]).toBe(300); // Jan
     expect(proj.projectedBalanceMonths[1]).toBe(100); // Feb

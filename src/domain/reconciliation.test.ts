@@ -255,4 +255,51 @@ describe('reconciliation domain', () => {
     expect(getReconciliationHealth('2026-12-10T12:00:00.000Z', now).status).toBe('due'); // 18d
     expect(getReconciliationHealth('2026-11-20T12:00:00.000Z', now).status).toBe('overdue'); // 38d
   });
+
+  it('summarizes liquid reconciliation freshness and builds batch matched checkpoints', async () => {
+    const { getLiquidReconciliationSummary, buildBatchMatchedCheckpoints } = await import(
+      './reconciliation'
+    );
+    const cash = makeAccount({ id: 'cash-1', type: 'cash', name: 'Wallet' });
+    const bank = makeAccount({ id: 'bank-1', type: 'bank', name: 'Checking' });
+    const inv = makeAccount({ id: 'inv-1', type: 'investment', name: 'Broker' });
+    const now = new Date('2026-12-28T12:00:00.000Z');
+
+    const cps: ReconciliationCheckpoint[] = [
+      {
+        id: 'cp-cash',
+        user_id: USER_ID,
+        account_id: 'cash-1',
+        reconciled_at: '2026-12-25T12:00:00.000Z',
+        system_balance: '100.00',
+        actual_balance: '100.00',
+        difference: '0.00',
+        adjustment_transaction_id: null,
+        note: '',
+        created_at: NOW,
+        updated_at: NOW,
+        deleted_at: null,
+      },
+    ];
+
+    const summary = getLiquidReconciliationSummary([cash, bank, inv], cps, now);
+    expect(summary.totalLiquidAccounts).toBe(2);
+    expect(summary.freshCount).toBe(1);
+    expect(summary.neverCount).toBe(1);
+    expect(summary.allFresh).toBe(false);
+
+    const batch = buildBatchMatchedCheckpoints({
+      userId: USER_ID,
+      items: [
+        { account: cash, systemBalance: 250, actualBalance: 250 },
+        { account: bank, systemBalance: 1500, actualBalance: 1490 }, // mismatched -> skipped
+      ],
+      reconciledAt: NOW,
+      note: 'Global Cuadre',
+    });
+    expect(batch).toHaveLength(1);
+    expect(batch[0].account_id).toBe('cash-1');
+    expect(batch[0].difference).toBe('0.00');
+    expect(batch[0].adjustment_transaction_id).toBeNull();
+  });
 });

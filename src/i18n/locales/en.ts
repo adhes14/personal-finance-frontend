@@ -1381,6 +1381,113 @@ export const en = {
   'monthlyClose.noticeReopened': 'Month {{month}} reopened and rollovers reverted.',
   'monthlyClose.noticeClosedV2': 'Month {{month}} closed. Net result: {{net}}.',
   'monthlyClose.legacyClosesTitle': 'Previous cashflow close transactions',
+
+  // Real Cashflow, Global Reconciliation & V3 Monthly Close
+  'reconcile.globalSubtitle':
+    'Check that Opening Savings + Real Monthly Cashflow matches your real Cash & Bank balances, and pinpoint any missing entry.',
+  'reconcile.globalTitle': 'Global Liquidity Reconciliation · {{period}}',
+  'reconcile.globalBridgeDesc':
+    'Opening Savings + Real Cashflow (Operating + Capital) = Expected Liquid Balance (Cash + Banks).',
+  'reconcile.statusBalanced': 'Balanced',
+  'reconcile.statusMismatch': 'Difference detected',
+  'reconcile.openingSavings': 'Opening savings',
+  'reconcile.monthCashflow': 'Real monthly result',
+  'reconcile.opCapShort': 'Op: {{op}} · Cap: {{cap}}',
+  'reconcile.expectedLiquid': 'Expected liquidity',
+  'reconcile.adjShort': 'Adj',
+  'reconcile.fxShort': 'FX',
+  'reconcile.sumActualLiquid': 'Sum of real balances',
+  'reconcile.globalDiff': 'Global difference',
+  'reconcile.globalMatchedHint': 'Everything matches to the cent.',
+  'reconcile.globalMismatchHint': 'Check the highlighted account for a missing or mistyped entry.',
+  'reconcile.futureTxNote':
+    'Balances shown include transactions up to the end of {{period}} (future-dated entries are excluded).',
+  'reconcile.emptyLiquidTitle': 'No active cash or bank accounts yet',
+  'reconcile.colEnterActual': 'Real balance',
+  'reconcile.actualInputAria': 'Real balance for {{name}}',
+  'reconcile.resetToSystem': 'Reset to system balance',
+  'reconcile.addMissingShort': 'Add missing',
+  'reconcile.adjustFallbackBtn': 'Adjust',
+  'reconcile.allLiquidMatchedReady': 'All {{count}} liquid account(s) match with 0 difference.',
+  'reconcile.partialLiquidMatched':
+    '{{matched}} account(s) matched · {{mismatched}} with difference.',
+  'reconcile.resetAllInputs': 'Reset inputs',
+  'reconcile.confirmBatchBtn': 'Confirm reconciliation ({{count}})',
+  'reconcile.batchConfirmNote': 'Global liquidity reconciliation ({{month}} {{year}})',
+  'reconcile.batchConfirmSuccess': 'Confirmed reconciliation for {{count}} liquid account(s).',
+  'reconcile.nonLiquidTitle': 'Investments valuation & Debt verification',
+  'reconcile.nonLiquidSubtitle':
+    'Market valuations update Net Worth without altering monthly cashflow or liquidity reconciliation.',
+  'reconcile.updateValuationBtn': 'Update value',
+
+  'monthlyClose.v3Subtitle':
+    'Record the real monthly cashflow result into Accumulated Savings and optionally roll over pending plan items to next month.',
+  'monthlyClose.groupIncome': 'Pending income',
+  'monthlyClose.groupExpense': 'Pending expenses',
+  'monthlyClose.groupInvOut': 'Pending investment contributions (−)',
+  'monthlyClose.groupInvIn': 'Pending investment withdrawals (+)',
+  'monthlyClose.groupDebt': 'Pending debt payments (−)',
+  'monthlyClose.openingSavings': 'Opening liquid savings',
+  'monthlyClose.realNetResult': 'Real monthly result',
+  'monthlyClose.closingSavings': 'Closing liquid savings',
+  'monthlyClose.operatingFlow': 'Operating flow',
+  'monthlyClose.capitalFlow': 'Capital flow (Debts & Investments)',
+  'monthlyClose.debtInflows': 'Debt disbursements',
+  'monthlyClose.debtOutflows': 'Debt principal / card payments',
+  'monthlyClose.invInflows': 'Investment withdrawals / closures',
+  'monthlyClose.invOutflows': 'Investment contributions',
+  'monthlyClose.reconcileFreshHint': 'Your liquid accounts were reconciled recently.',
+  'monthlyClose.reconcilePendingHint':
+    '{{pending}} liquid account(s) have not been reconciled recently.',
+  'monthlyClose.goToReconcile': 'Go to Reconcile',
+  'monthlyClose.rolloverSectionTitle': 'Reschedule pending plan items to {{next}}',
+  'monthlyClose.rolloverSectionDesc':
+    'Independent of real cashflow: moving pending items adds them to next month’s plan and keeps this month’s plan intact.',
+  'monthlyClose.bulkDiscardAll': 'Discard all',
+  'monthlyClose.bulkRolloverAll': 'Roll all to {{next}}',
+  'monthlyClose.noPendingPlanLines': 'No pending planned items remain for this month.',
+  'monthlyClose.pendingLabel': 'Pending',
+  'monthlyClose.actionDiscard': 'Do not move',
+  'monthlyClose.rolloverAmountAria': 'Amount to roll over for {{category}}',
+  'monthlyClose.partialRolloverHint': 'Partial rollover: {{amount}} will be added to {{next}}.',
+  'monthlyClose.footerRolloverSummary':
+    '{{count}} item(s) ({{amount}}) will be added to {{next}} plan.',
+  'monthlyClose.footerNoRollover': 'No planned items will be moved to next month.',
+  'monthlyClose.confirmCloseBtn': 'Confirm month close',
+  'monthlyClose.colRolled': 'Rolled over',
+  'monthlyClose.driftTitle': 'Modified after closing',
+  'monthlyClose.driftLegacyHint':
+    'This month was closed under the previous model. Refresh it to update the real cashflow snapshot.',
+  'monthlyClose.driftDetail':
+    'Snapshot net {{snapNet}} vs current live {{liveNet}} (live closing savings: {{liveClosing}}).',
+  'monthlyClose.refreshSnapshotBtn': 'Refresh close',
+  'monthlyClose.noticeRefreshed': 'Closing snapshot for {{month}} refreshed with live data.',
+  'monthlyClose.noticeClosedV3': 'Month {{month}} closed. Real cashflow result: {{net}}.',
+
+  'quickAdd.invInflowBadge': 'Withdrawal / Close (+ flow)',
+  'quickAdd.invOutflowBadge': 'Contribution (− flow)',
+  'quickAdd.closedMonthWarning':
+    '{{period}} is already closed. You can save this change and refresh the monthly close afterward.',
+
+  'accounts.liquidSavings': 'Liquid savings · Cash + Banks ({{base}})',
+  'transactions.closedDriftBadge': 'Modified after close',
+  'transactions.capitalFlow': 'Capital flow (Debts / Inv.)',
+
+  'dashboard.liquidSavingsInline': 'Liquid savings (Cash + Banks): {{value}}',
+  'dashboard.realResultCard': 'Real cashflow result',
+  'dashboard.opAndCapShort': 'Op: {{op}} · Cap: {{cap}}',
+
+  'planning.plannedCapitalNet': 'Planned capital flow (Debts / Inv.)',
+  'planning.actualCapitalNet': 'Actual capital flow (Debts / Inv.)',
+  'planning.liquidSavingsPool': 'Accumulated savings (Cash + Banks): {{amount}}',
+  'planning.closedDriftMonthTitle': '{{month}} {{year}} was modified after close — click to review',
+  'planning.invWithdrawalsHeader': 'Investment withdrawals / closures (+)',
+  'planning.uncategorizedInvWithdrawals': 'Other investment withdrawals (+)',
+  'planning.debtDisbursementsRow': 'Debt disbursements (+)',
+  'planning.operatingFlowRow': 'Operating flow (Income − Expenses)',
+  'planning.capitalFlowRow': 'Capital flow (Debts & Investments)',
+  'planning.actualAccumulatedSavings': 'Accumulated liquid savings (End of month)',
+  'planning.capitalDrilldownSubtitle': 'Capital flow transactions ({{base}})',
 };
 
 export type TranslationKey = keyof typeof en;
