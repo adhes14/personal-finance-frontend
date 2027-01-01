@@ -1,5 +1,5 @@
 import type { Account, Category } from '../types/domain';
-import type { ParseTransactionRequest, ParseTransactionResponse } from '../types/ai';
+import type { ParseAudioMetadata, ParsedTransactionDraft } from '../types/ai';
 import { formatDecimalForInput } from './decimal';
 
 export interface QuickAddFormState {
@@ -14,23 +14,21 @@ export interface QuickAddFormState {
 }
 
 /**
- * Builds the minimal privacy-safe payload sent to the AI parser endpoint.
+ * Builds the minimal privacy-safe metadata sent alongside audio to the AI parser endpoint.
  * Never includes balances, exchange rates, or transaction history.
  */
-export function buildAiParsePayload(params: {
-  text: string;
+export function buildAiAudioMetadata(params: {
   today: string;
   locale: string;
   baseCurrency: string;
   accounts: Account[];
   categories: Category[];
-}): ParseTransactionRequest {
+}): ParseAudioMetadata {
   const activeAccounts = params.accounts.filter((a) => !a.is_archived && a.deleted_at === null);
   const activeCategories = params.categories.filter((c) => !c.is_archived && c.deleted_at === null);
   const categoryById = new Map(activeCategories.map((c) => [c.id, c]));
 
   return {
-    text: params.text.trim(),
     today: params.today,
     locale: params.locale,
     base_currency: params.baseCurrency,
@@ -55,32 +53,33 @@ export function buildAiParsePayload(params: {
 }
 
 /**
- * Merges a parsed AI response into the current Quick-Add form state while preserving
- * existing defaults (today's date, last-used account) for any field the user omitted.
+ * Converts a parsed AI transaction draft into initial form state while preserving
+ * sensible defaults (today's date, last-used account) for any omitted fields.
  */
-export function mergeAiResultIntoForm(
-  current: QuickAddFormState,
-  parsed: ParseTransactionResponse,
+export function buildDraftFormState(
+  defaults: Pick<QuickAddFormState, 'accountId' | 'toAccountId' | 'transactionDate'>,
+  draft: ParsedTransactionDraft,
   accounts: Account[],
 ): QuickAddFormState {
-  const accountById = new Map(
-    accounts.filter((a) => !a.is_archived && a.deleted_at === null).map((a) => [a.id, a]),
-  );
+  const activeAccounts = accounts.filter((a) => !a.is_archived && a.deleted_at === null);
+  const accountById = new Map(activeAccounts.map((a) => [a.id, a]));
 
-  const nextType = parsed.type;
+  const nextType = draft.type;
   const nextAccountId =
-    parsed.account_id && accountById.has(parsed.account_id) ? parsed.account_id : current.accountId;
+    draft.account_id && accountById.has(draft.account_id) ? draft.account_id : defaults.accountId;
 
-  let nextToAccountId = current.toAccountId;
+  let nextToAccountId = '';
   if (nextType === 'transfer') {
     if (
-      parsed.to_account_id &&
-      accountById.has(parsed.to_account_id) &&
-      parsed.to_account_id !== nextAccountId
+      draft.to_account_id &&
+      accountById.has(draft.to_account_id) &&
+      draft.to_account_id !== nextAccountId
     ) {
-      nextToAccountId = parsed.to_account_id;
-    } else if (!nextToAccountId || nextToAccountId === nextAccountId) {
-      const fallback = Array.from(accountById.values()).find((a) => a.id !== nextAccountId);
+      nextToAccountId = draft.to_account_id;
+    } else if (defaults.toAccountId && defaults.toAccountId !== nextAccountId && accountById.has(defaults.toAccountId)) {
+      nextToAccountId = defaults.toAccountId;
+    } else {
+      const fallback = activeAccounts.find((a) => a.id !== nextAccountId);
       nextToAccountId = fallback?.id ?? '';
     }
   }
@@ -88,20 +87,18 @@ export function mergeAiResultIntoForm(
   const fromAcc = accountById.get(nextAccountId);
   const toAcc = accountById.get(nextToAccountId);
 
-  const nextAmount = parsed.amount
-    ? formatDecimalForInput(parsed.amount, fromAcc?.precision)
-    : current.amount;
+  const nextAmount = draft.amount
+    ? formatDecimalForInput(draft.amount, fromAcc?.precision)
+    : '';
 
   const nextToAmount =
-    nextType === 'transfer' && parsed.to_amount
-      ? formatDecimalForInput(parsed.to_amount, toAcc?.precision)
-      : nextType === 'transfer'
-        ? current.toAmount
-        : '';
+    nextType === 'transfer' && draft.to_amount
+      ? formatDecimalForInput(draft.to_amount, toAcc?.precision)
+      : '';
 
-  const nextCategoryId = parsed.category_id ?? '';
-  const nextDate = parsed.transaction_date ?? current.transactionDate;
-  const nextNote = parsed.note.trim() ? parsed.note.trim() : current.note;
+  const nextCategoryId = draft.category_id ?? '';
+  const nextDate = draft.transaction_date ?? defaults.transactionDate;
+  const nextNote = draft.note.trim();
 
   return {
     type: nextType,

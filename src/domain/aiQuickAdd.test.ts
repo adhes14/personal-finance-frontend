@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Account, Category } from '../types/domain';
-import { buildAiParsePayload, mergeAiResultIntoForm, type QuickAddFormState } from './aiQuickAdd';
+import { buildAiAudioMetadata, buildDraftFormState } from './aiQuickAdd';
 
 const nowIso = '2026-12-31T10:00:00.000Z';
 
@@ -86,9 +86,8 @@ const categories: Category[] = [
 ];
 
 describe('aiQuickAdd helpers', () => {
-  it('builds a minimal payload without balances or archived records', () => {
-    const payload = buildAiParsePayload({
-      text: '  cafe 25  ',
+  it('builds minimal audio metadata without balances or archived records', () => {
+    const metadata = buildAiAudioMetadata({
       today: '2026-12-31',
       locale: 'es-419',
       baseCurrency: 'BOB',
@@ -96,35 +95,29 @@ describe('aiQuickAdd helpers', () => {
       categories,
     });
 
-    expect(payload.text).toBe('cafe 25');
-    expect(payload.accounts).toHaveLength(2);
-    expect(payload.accounts.every((a) => !('initial_balance' in a))).toBe(true);
-    expect(payload.categories.find((c) => c.id === 'cat-child')?.parent_name).toBe('Comida');
-    expect(payload.categories.some((c) => c.id === 'cat-parent')).toBe(false);
-    expect(payload.categories.some((c) => c.id === 'cat-sav')).toBe(false);
+    expect(metadata.today).toBe('2026-12-31');
+    expect(metadata.locale).toBe('es-419');
+    expect(metadata.base_currency).toBe('BOB');
+    expect(metadata.accounts).toHaveLength(2);
+    expect(metadata.accounts.every((a) => !('initial_balance' in a))).toBe(true);
+    expect(metadata.categories.find((c) => c.id === 'cat-child')?.parent_name).toBe('Comida');
+    expect(metadata.categories.some((c) => c.id === 'cat-parent')).toBe(false);
+    expect(metadata.categories.some((c) => c.id === 'cat-sav')).toBe(false);
   });
 
-  it('keeps existing defaults when AI omits account or date', () => {
-    const current: QuickAddFormState = {
-      type: 'expense',
-      accountId: 'acc-cash',
-      toAccountId: 'acc-savings',
-      categoryId: '',
-      amount: '',
-      toAmount: '',
-      transactionDate: '2026-12-31',
-      note: '',
-    };
-
-    const next = mergeAiResultIntoForm(
-      current,
+  it('keeps default account and date when AI omits them in a draft', () => {
+    const next = buildDraftFormState(
+      {
+        accountId: 'acc-cash',
+        toAccountId: 'acc-savings',
+        transactionDate: '2026-12-31',
+      },
       {
         type: 'expense',
         amount: '25',
         category_id: 'cat-child',
         note: 'Café',
         warnings: ['missing_account'],
-        remaining_today: 48,
       },
       accounts,
     );
@@ -136,20 +129,13 @@ describe('aiQuickAdd helpers', () => {
     expect(next.note).toBe('Café');
   });
 
-  it('merges dual-unit transfer fields and avoids identical source/destination', () => {
-    const current: QuickAddFormState = {
-      type: 'expense',
-      accountId: 'acc-cash',
-      toAccountId: '',
-      categoryId: '',
-      amount: '',
-      toAmount: '',
-      transactionDate: '2026-12-31',
-      note: '',
-    };
-
-    const next = mergeAiResultIntoForm(
-      current,
+  it('maps dual-unit transfer drafts and avoids identical source/destination', () => {
+    const next = buildDraftFormState(
+      {
+        accountId: 'acc-cash',
+        toAccountId: '',
+        transactionDate: '2026-12-31',
+      },
       {
         type: 'transfer',
         amount: '1000',
@@ -159,7 +145,6 @@ describe('aiQuickAdd helpers', () => {
         category_id: 'cat-sav',
         transaction_date: '2026-12-30',
         note: 'Ahorro emergencia',
-        remaining_today: 47,
       },
       accounts,
     );

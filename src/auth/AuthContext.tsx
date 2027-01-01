@@ -272,7 +272,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(refreshed);
       applyAIState(Boolean(ai_configured), ai_status);
     } catch (err) {
-      setAiStatusError(err instanceof Error ? err.message : t('quickAdd.ai.statusCheckFailed'));
+      setAiStatusError(err instanceof Error ? err.message : t('aiVoice.statusCheckFailed'));
       throw err;
     }
   }, [applyAIState]);
