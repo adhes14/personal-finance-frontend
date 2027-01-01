@@ -1,5 +1,5 @@
 import { t, type SupportedLocale, type TranslationKey } from '../i18n';
-import type { AnnualPlan, Category, CategoryType } from '../types/domain';
+import type { AnnualPlan, Category, CategoryType, PlanFlowDirection } from '../types/domain';
 import { normalizeDecimalString } from './decimal';
 
 export const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
@@ -52,13 +52,28 @@ export function getMonthLabelShort(month: number, localeOverride?: SupportedLoca
   return t(`months.short.${safe}` as TranslationKey, undefined, localeOverride);
 }
 
+export function normalizePlanDirection(dir?: PlanFlowDirection | null): 'default' | 'inflow' {
+  return dir === 'inflow' ? 'inflow' : 'default';
+}
+
 /** Maps categoryId -> month (1..12) -> AnnualPlan */
 export type AnnualPlanIndex = Map<string, Map<number, AnnualPlan>>;
 
-export function buildAnnualPlanIndex(plans: AnnualPlan[], year: number): AnnualPlanIndex {
+/**
+ * Indexes AnnualPlans for a given year filtered by flow direction:
+ * - `'default'` (default): matches plans with flow_direction undefined, 'default', or 'outflow'.
+ * - `'inflow'`: matches plans with flow_direction === 'inflow' (e.g., planned investment withdrawals/closures).
+ */
+export function buildAnnualPlanIndex(
+  plans: AnnualPlan[],
+  year: number,
+  direction: 'default' | 'inflow' = 'default',
+): AnnualPlanIndex {
   const index: AnnualPlanIndex = new Map();
   for (const plan of plans) {
     if (plan.deleted_at !== null || plan.year !== year) continue;
+    if (normalizePlanDirection(plan.flow_direction) !== direction) continue;
+
     let byMonth = index.get(plan.category_id);
     if (!byMonth) {
       byMonth = new Map();
@@ -74,8 +89,6 @@ export function buildAnnualPlanIndex(plans: AnnualPlan[], year: number): AnnualP
 
 /**
  * Infers the recurring monthly default for a category from non-override entries.
- * If multiple defaults exist (e.g., from concurrent edits), picks the most common non-zero
- * or the most recently updated default entry.
  */
 export function inferCategoryMonthlyDefault(
   byMonth: Map<number, AnnualPlan> | undefined,
@@ -97,6 +110,7 @@ export interface BuildDefaultPlanBatchParams {
   overwriteOverrides?: boolean;
   precision?: number;
   startMonth?: number;
+  flowDirection?: PlanFlowDirection;
 }
 
 /**
@@ -114,8 +128,10 @@ export function buildDefaultPlanBatch(params: BuildDefaultPlanBatchParams): Annu
     overwriteOverrides = false,
     precision = 2,
     startMonth = 1,
+    flowDirection = 'default',
   } = params;
 
+  const normDir = normalizePlanDirection(flowDirection);
   const clampedStart = Math.max(1, Math.min(12, Math.trunc(startMonth)));
   const normalizedAmount = normalizeDecimalString(amount, precision);
   const now = new Date().toISOString();
@@ -125,7 +141,8 @@ export function buildDefaultPlanBatch(params: BuildDefaultPlanBatchParams): Annu
     if (
       plan.deleted_at === null &&
       plan.category_id === categoryId &&
-      plan.year === year
+      plan.year === year &&
+      normalizePlanDirection(plan.flow_direction) === normDir
     ) {
       existingByMonth.set(plan.month, plan);
     }
@@ -146,6 +163,7 @@ export function buildDefaultPlanBatch(params: BuildDefaultPlanBatchParams): Annu
         ...existing,
         planned_amount: normalizedAmount,
         is_override: false,
+        flow_direction: normDir,
         updated_at: now,
       });
     } else {
@@ -157,6 +175,7 @@ export function buildDefaultPlanBatch(params: BuildDefaultPlanBatchParams): Annu
         month,
         planned_amount: normalizedAmount,
         is_override: false,
+        flow_direction: normDir,
         created_at: now,
         updated_at: now,
         deleted_at: null,
@@ -176,6 +195,7 @@ export interface BuildMonthOverrideParams {
   existing?: AnnualPlan;
   isOverride?: boolean;
   precision?: number;
+  flowDirection?: PlanFlowDirection;
 }
 
 export function buildMonthOverrideRecord(params: BuildMonthOverrideParams): AnnualPlan {
@@ -188,8 +208,10 @@ export function buildMonthOverrideRecord(params: BuildMonthOverrideParams): Annu
     existing,
     isOverride = true,
     precision = 2,
+    flowDirection = 'default',
   } = params;
 
+  const normDir = normalizePlanDirection(flowDirection);
   const normalizedAmount = normalizeDecimalString(amount, precision);
   const now = new Date().toISOString();
 
@@ -198,6 +220,7 @@ export function buildMonthOverrideRecord(params: BuildMonthOverrideParams): Annu
       ...existing,
       planned_amount: normalizedAmount,
       is_override: isOverride,
+      flow_direction: normDir,
       updated_at: now,
       deleted_at: null,
     };
@@ -211,6 +234,7 @@ export function buildMonthOverrideRecord(params: BuildMonthOverrideParams): Annu
     month,
     planned_amount: normalizedAmount,
     is_override: isOverride,
+    flow_direction: normDir,
     created_at: now,
     updated_at: now,
     deleted_at: null,
@@ -229,39 +253,45 @@ export function buildCopyYearBatch(params: BuildCopyYearBatchParams): AnnualPlan
   const { userId, sourceYear, targetYear, allPlans, overwriteExisting = false } = params;
   if (sourceYear === targetYear) return [];
 
-  const sourceIndex = buildAnnualPlanIndex(allPlans, sourceYear);
-  const targetIndex = buildAnnualPlanIndex(allPlans, targetYear);
+  const directions: Array<'default' | 'inflow'> = ['default', 'inflow'];
   const now = new Date().toISOString();
   const batch: AnnualPlan[] = [];
 
-  for (const [categoryId, monthsMap] of sourceIndex.entries()) {
-    for (const [month, sourcePlan] of monthsMap.entries()) {
-      const existingTarget = targetIndex.get(categoryId)?.get(month);
-      if (existingTarget && !overwriteExisting) {
-        continue;
-      }
+  for (const dir of directions) {
+    const sourceIndex = buildAnnualPlanIndex(allPlans, sourceYear, dir);
+    const targetIndex = buildAnnualPlanIndex(allPlans, targetYear, dir);
 
-      if (existingTarget) {
-        batch.push({
-          ...existingTarget,
-          planned_amount: sourcePlan.planned_amount,
-          is_override: sourcePlan.is_override,
-          updated_at: now,
-          deleted_at: null,
-        });
-      } else {
-        batch.push({
-          id: crypto.randomUUID(),
-          user_id: userId,
-          category_id: categoryId,
-          year: targetYear,
-          month,
-          planned_amount: sourcePlan.planned_amount,
-          is_override: sourcePlan.is_override,
-          created_at: now,
-          updated_at: now,
-          deleted_at: null,
-        });
+    for (const [categoryId, monthsMap] of sourceIndex.entries()) {
+      for (const [month, sourcePlan] of monthsMap.entries()) {
+        const existingTarget = targetIndex.get(categoryId)?.get(month);
+        if (existingTarget && !overwriteExisting) {
+          continue;
+        }
+
+        if (existingTarget) {
+          batch.push({
+            ...existingTarget,
+            planned_amount: sourcePlan.planned_amount,
+            is_override: sourcePlan.is_override,
+            flow_direction: dir,
+            updated_at: now,
+            deleted_at: null,
+          });
+        } else {
+          batch.push({
+            id: crypto.randomUUID(),
+            user_id: userId,
+            category_id: categoryId,
+            year: targetYear,
+            month,
+            planned_amount: sourcePlan.planned_amount,
+            is_override: sourcePlan.is_override,
+            flow_direction: dir,
+            created_at: now,
+            updated_at: now,
+            deleted_at: null,
+          });
+        }
       }
     }
   }
@@ -277,6 +307,7 @@ export interface AnnualCategoryRow {
   months: number[]; // length 12, index 0 = Jan
   monthPlans: Array<AnnualPlan | undefined>; // length 12
   yearTotal: number;
+  flowDirection?: 'default' | 'inflow';
 }
 
 export interface AnnualTypeSummary {
@@ -288,11 +319,18 @@ export interface AnnualTypeSummary {
 
 export interface AnnualGridSummaries {
   byType: Record<CategoryType, AnnualTypeSummary>;
-  monthlyNetCashflow: number[]; // income - (expense + savings + investment + debt)
+  investmentInflows: AnnualTypeSummary;
+  plannedDebtDisbursementsMonths: number[];
+  plannedDebtDisbursementsAnnual: number;
+  monthlyOperatingNet: number[]; // income - expense
+  annualOperatingNet: number;
+  monthlyCapitalNet: number[]; // (debtDisbursements + investmentInflows) - (debt + investmentOutflows)
+  annualCapitalNet: number;
+  monthlyNetCashflow: number[]; // operatingNet + capitalNet (savings do NOT subtract from liquid cashflow)
   annualNetCashflow: number;
   annualIncome: number;
   annualExpenses: number;
-  annualAllocations: number; // savings + investment + debt
+  annualAllocations: number; // investmentOutflows + debtOutflows (capital outflows)
 }
 
 function sortCats(list: Category[]): Category[] {
@@ -306,7 +344,11 @@ function zeroMonths(): number[] {
   return [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 }
 
-function buildLeafRow(category: Category, planIndex: AnnualPlanIndex): AnnualCategoryRow {
+function buildLeafRow(
+  category: Category,
+  planIndex: AnnualPlanIndex,
+  flowDirection: 'default' | 'inflow' = 'default',
+): AnnualCategoryRow {
   const byMonth = planIndex.get(category.id);
   const months = zeroMonths();
   const monthPlans: Array<AnnualPlan | undefined> = Array(12).fill(undefined);
@@ -329,111 +371,152 @@ function buildLeafRow(category: Category, planIndex: AnnualPlanIndex): AnnualCat
     months,
     monthPlans,
     yearTotal,
+    flowDirection,
+  };
+}
+
+function buildTypeSummary(
+  active: Category[],
+  type: CategoryType,
+  planIndex: AnnualPlanIndex,
+  flowDirection: 'default' | 'inflow' = 'default',
+): AnnualTypeSummary {
+  const ofType = active.filter((c) => c.type === type);
+  const parentIds = new Set(ofType.filter((c) => c.parent_id === null).map((c) => c.id));
+  const childrenByParent = new Map<string, Category[]>();
+
+  for (const c of ofType) {
+    if (c.parent_id !== null && parentIds.has(c.parent_id)) {
+      const list = childrenByParent.get(c.parent_id) ?? [];
+      list.push(c);
+      childrenByParent.set(c.parent_id, list);
+    }
+  }
+
+  const roots = sortCats(ofType.filter((c) => c.parent_id === null || !parentIds.has(c.parent_id)));
+  const monthlyTotals = zeroMonths();
+  let typeYearTotal = 0;
+
+  const rows: AnnualCategoryRow[] = roots.map((root) => {
+    const rawChildren = sortCats(childrenByParent.get(root.id) ?? []);
+    if (rawChildren.length === 0) {
+      if (root.parent_id === null) {
+        return {
+          category: root,
+          children: [],
+          hasChildren: true,
+          monthlyDefault: null,
+          months: zeroMonths(),
+          monthPlans: Array(12).fill(undefined),
+          yearTotal: 0,
+          flowDirection,
+        };
+      }
+      const leaf = buildLeafRow(root, planIndex, flowDirection);
+      for (let i = 0; i < 12; i++) monthlyTotals[i] += leaf.months[i];
+      typeYearTotal += leaf.yearTotal;
+      return leaf;
+    }
+
+    const childRows = rawChildren.map((child) => buildLeafRow(child, planIndex, flowDirection));
+    const months = zeroMonths();
+    let yearTotal = 0;
+    for (const childRow of childRows) {
+      for (let i = 0; i < 12; i++) {
+        months[i] += childRow.months[i];
+        monthlyTotals[i] += childRow.months[i];
+      }
+      yearTotal += childRow.yearTotal;
+      typeYearTotal += childRow.yearTotal;
+    }
+
+    return {
+      category: root,
+      children: childRows,
+      hasChildren: true,
+      monthlyDefault: null,
+      months,
+      monthPlans: Array(12).fill(undefined),
+      yearTotal,
+      flowDirection,
+    };
+  });
+
+  return {
+    type,
+    rows,
+    monthlyTotals,
+    yearTotal: typeYearTotal,
   };
 }
 
 /**
- * Computes annual planning rows and summaries while preventing double-counting:
- * parent categories with active children roll up the sum of their children.
+ * Computes annual planning rows and real-cashflow-aligned summaries:
+ * - Operating Net = Income - Expenses
+ * - Capital Net = (Planned Debt Disbursements + Planned Investment Withdrawals) - (Debt Principal + Investment Contributions)
+ * - Net Cashflow = Operating Net + Capital Net (Savings categories are informational only and do not reduce liquid cashflow)
  */
 export function computeAnnualGridSummaries(
   categories: Category[],
   planIndex: AnnualPlanIndex,
+  options?: {
+    inflowPlanIndex?: AnnualPlanIndex;
+    plannedDebtDisbursementsMonths?: number[];
+  },
 ): AnnualGridSummaries {
   const active = categories.filter((c) => c.deleted_at === null && !c.is_archived);
   const types: CategoryType[] = ['income', 'expense', 'savings', 'investment', 'debt'];
 
   const byType = {} as Record<CategoryType, AnnualTypeSummary>;
-
   for (const type of types) {
-    const ofType = active.filter((c) => c.type === type);
-    const parentIds = new Set(ofType.filter((c) => c.parent_id === null).map((c) => c.id));
-    const childrenByParent = new Map<string, Category[]>();
-
-    for (const c of ofType) {
-      if (c.parent_id !== null && parentIds.has(c.parent_id)) {
-        const list = childrenByParent.get(c.parent_id) ?? [];
-        list.push(c);
-        childrenByParent.set(c.parent_id, list);
-      }
-    }
-
-    const roots = sortCats(ofType.filter((c) => c.parent_id === null || !parentIds.has(c.parent_id)));
-    const monthlyTotals = zeroMonths();
-    let typeYearTotal = 0;
-
-    const rows: AnnualCategoryRow[] = roots.map((root) => {
-      const rawChildren = sortCats(childrenByParent.get(root.id) ?? []);
-      if (rawChildren.length === 0) {
-        if (root.parent_id === null) {
-          return {
-            category: root,
-            children: [],
-            hasChildren: true,
-            monthlyDefault: null,
-            months: zeroMonths(),
-            monthPlans: Array(12).fill(undefined),
-            yearTotal: 0,
-          };
-        }
-        const leaf = buildLeafRow(root, planIndex);
-        for (let i = 0; i < 12; i++) monthlyTotals[i] += leaf.months[i];
-        typeYearTotal += leaf.yearTotal;
-        return leaf;
-      }
-
-      const childRows = rawChildren.map((child) => buildLeafRow(child, planIndex));
-      const months = zeroMonths();
-      let yearTotal = 0;
-      for (const childRow of childRows) {
-        for (let i = 0; i < 12; i++) {
-          months[i] += childRow.months[i];
-          monthlyTotals[i] += childRow.months[i];
-        }
-        yearTotal += childRow.yearTotal;
-        typeYearTotal += childRow.yearTotal;
-      }
-
-      return {
-        category: root,
-        children: childRows,
-        hasChildren: true,
-        monthlyDefault: null,
-        months,
-        monthPlans: Array(12).fill(undefined),
-        yearTotal,
-      };
-    });
-
-    byType[type] = {
-      type,
-      rows,
-      monthlyTotals,
-      yearTotal: typeYearTotal,
-    };
+    byType[type] = buildTypeSummary(active, type, planIndex, 'default');
   }
 
+  const inflowPlanIndex = options?.inflowPlanIndex ?? new Map();
+  const investmentInflows = buildTypeSummary(active, 'investment', inflowPlanIndex, 'inflow');
+  const plannedDebtDisbursementsMonths =
+    options?.plannedDebtDisbursementsMonths && options.plannedDebtDisbursementsMonths.length === 12
+      ? [...options.plannedDebtDisbursementsMonths]
+      : zeroMonths();
+  const plannedDebtDisbursementsAnnual = plannedDebtDisbursementsMonths.reduce((s, v) => s + v, 0);
+
+  const monthlyOperatingNet = zeroMonths();
+  const monthlyCapitalNet = zeroMonths();
   const monthlyNetCashflow = zeroMonths();
+  let annualOperatingNet = 0;
+  let annualCapitalNet = 0;
   let annualNetCashflow = 0;
+
   for (let i = 0; i < 12; i++) {
-    const net =
-      byType.income.monthlyTotals[i] -
-      byType.expense.monthlyTotals[i] -
-      byType.savings.monthlyTotals[i] -
-      byType.investment.monthlyTotals[i] -
-      byType.debt.monthlyTotals[i];
+    const op = byType.income.monthlyTotals[i] - byType.expense.monthlyTotals[i];
+    const cap =
+      plannedDebtDisbursementsMonths[i] +
+      investmentInflows.monthlyTotals[i] -
+      byType.debt.monthlyTotals[i] -
+      byType.investment.monthlyTotals[i];
+    const net = op + cap;
+    monthlyOperatingNet[i] = op;
+    monthlyCapitalNet[i] = cap;
     monthlyNetCashflow[i] = net;
+    annualOperatingNet += op;
+    annualCapitalNet += cap;
     annualNetCashflow += net;
   }
 
   return {
     byType,
+    investmentInflows,
+    plannedDebtDisbursementsMonths,
+    plannedDebtDisbursementsAnnual,
+    monthlyOperatingNet,
+    annualOperatingNet,
+    monthlyCapitalNet,
+    annualCapitalNet,
     monthlyNetCashflow,
     annualNetCashflow,
     annualIncome: byType.income.yearTotal,
     annualExpenses: byType.expense.yearTotal,
-    annualAllocations:
-      byType.savings.yearTotal + byType.investment.yearTotal + byType.debt.yearTotal,
+    annualAllocations: byType.investment.yearTotal + byType.debt.yearTotal,
   };
 }
 
@@ -443,20 +526,33 @@ export interface BuildClearCategoryYearParams {
   year: number;
   existingPlans: AnnualPlan[];
   precision?: number;
+  flowDirection?: PlanFlowDirection;
 }
 
 /**
- * Resets a category's plan for the given year back to 0 across all existing monthly records
- * and clears all per-month overrides (`is_override = false`).
+ * Resets a category's plan for the given year (and direction) back to 0 across all existing monthly records.
  */
 export function buildClearCategoryYearBatch(params: BuildClearCategoryYearParams): AnnualPlan[] {
-  const { userId, categoryId, year, existingPlans, precision = 2 } = params;
+  const {
+    userId,
+    categoryId,
+    year,
+    existingPlans,
+    precision = 2,
+    flowDirection = 'default',
+  } = params;
+  const normDir = normalizePlanDirection(flowDirection);
   const zeroStr = normalizeDecimalString('0', precision);
   const now = new Date().toISOString();
 
   const batch: AnnualPlan[] = [];
   for (const plan of existingPlans) {
-    if (plan.deleted_at !== null || plan.category_id !== categoryId || plan.year !== year) {
+    if (
+      plan.deleted_at !== null ||
+      plan.category_id !== categoryId ||
+      plan.year !== year ||
+      normalizePlanDirection(plan.flow_direction) !== normDir
+    ) {
       continue;
     }
     if (plan.planned_amount === zeroStr && !plan.is_override) {
@@ -467,6 +563,7 @@ export function buildClearCategoryYearBatch(params: BuildClearCategoryYearParams
       user_id: plan.user_id || userId,
       planned_amount: zeroStr,
       is_override: false,
+      flow_direction: normDir,
       updated_at: now,
     });
   }
@@ -476,24 +573,23 @@ export function buildClearCategoryYearBatch(params: BuildClearCategoryYearParams
 
 export interface PlannedSavingsProjection {
   startingBalance: number;
-  savingsFlowMonths: number[]; // planned savings + net unallocated cashflow
+  savingsFlowMonths: number[];
   savingsFlowAnnual: number;
-  projectedBalanceMonths: number[]; // running pool balance after each month
+  projectedBalanceMonths: number[];
   hasShortfallMonths: boolean[];
   endingBalance: number;
   shortfallMonthCount: number;
 }
 
 /**
- * Projects month-by-month liquid savings pool starting from real savings accounts
- * plus reserved savings inside bank/cash accounts.
- * Negative unallocated months draw down the projected savings pool and are flagged if < 0.
+ * Projects month-by-month Accumulated Liquid Savings starting from opening liquid balance
+ * (`Cash + Bank/Savings`), accumulating `summaries.monthlyNetCashflow` (Operating + Capital).
  */
 export function computePlannedSavingsProjection(
-  startingSavingsPoolBase: number,
+  startingLiquidSavingsBase: number,
   summaries: AnnualGridSummaries,
 ): PlannedSavingsProjection {
-  const start = Number.isFinite(startingSavingsPoolBase) ? startingSavingsPoolBase : 0;
+  const start = Number.isFinite(startingLiquidSavingsBase) ? startingLiquidSavingsBase : 0;
   const savingsFlowMonths = zeroMonths();
   const projectedBalanceMonths = zeroMonths();
   const hasShortfallMonths: boolean[] = Array(12).fill(false);
@@ -503,7 +599,7 @@ export function computePlannedSavingsProjection(
   let shortfallMonthCount = 0;
 
   for (let i = 0; i < 12; i++) {
-    const flow = summaries.byType.savings.monthlyTotals[i] + summaries.monthlyNetCashflow[i];
+    const flow = summaries.monthlyNetCashflow[i];
     savingsFlowMonths[i] = flow;
     savingsFlowAnnual += flow;
     running += flow;
@@ -524,4 +620,3 @@ export function computePlannedSavingsProjection(
     shortfallMonthCount,
   };
 }
-

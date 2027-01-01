@@ -34,7 +34,7 @@ import {
   normalizeDecimalString,
   validateDecimalInput,
 } from '../domain/decimal';
-import { computeReservedSavingsByAccount } from '../domain/monthlyClose';
+import { computeCurrentLiquidSavingsBase } from '../domain/cashflow';
 import { computeAccountBalances } from '../domain/transactions';
 import { useI18n } from '../i18n/I18nContext';
 import type { Account, AccountType, ReconciliationCheckpoint } from '../types/domain';
@@ -99,26 +99,20 @@ export function AccountsPage() {
     [],
   );
 
-  const categories = useLiveQuery(
-    () => db.categories.filter((c) => c.deleted_at === null).toArray(),
-    [],
-    [],
-  );
-
   const liveBalances = useMemo(
     () => computeAccountBalances(allAccounts, transactions),
     [allAccounts, transactions],
   );
 
-  const reservedByAcc = useMemo(
-    () => computeReservedSavingsByAccount(allAccounts, categories, transactions),
-    [allAccounts, categories, transactions],
+  const liquidSavings = useMemo(
+    () => computeCurrentLiquidSavingsBase(allAccounts, transactions, baseCurrency, exchangeRates),
+    [allAccounts, transactions, baseCurrency, exchangeRates],
   );
 
   const summary = useMemo(() => {
     let assets = 0;
     let debt = 0;
-    const missingUnits = new Set<string>();
+    const missingUnits = new Set<string>(liquidSavings.missingRateUnits);
     const activeAccounts = allAccounts.filter((a) => !a.is_archived);
 
     for (const acc of activeAccounts) {
@@ -141,9 +135,10 @@ export function AccountsPage() {
       assets,
       debt,
       netWorth: assets - debt,
+      liquidSavings: liquidSavings.totalBase,
       missingUnits: Array.from(missingUnits).sort(),
     };
-  }, [allAccounts, liveBalances, baseCurrency, exchangeRates]);
+  }, [allAccounts, liveBalances, baseCurrency, exchangeRates, liquidSavings]);
 
   const filteredAccounts = useMemo(() => {
     return allAccounts
@@ -356,10 +351,18 @@ export function AccountsPage() {
           </button>
         </div>
 
-        <section className="grid gap-3 sm:grid-cols-3">
+        <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-4">
+            <p className="text-xs text-emerald-200/80">
+              {t('accounts.liquidSavings', { base: baseCurrency })}
+            </p>
+            <p className="mt-1 font-mono text-lg font-semibold text-emerald-300">
+              {formatAmount(summary.liquidSavings, 2, baseCurrency)}
+            </p>
+          </div>
           <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
             <p className="text-xs text-slate-400">{t('accounts.totalAssets', { base: baseCurrency })}</p>
-            <p className="mt-1 font-mono text-lg font-semibold text-emerald-300">
+            <p className="mt-1 font-mono text-lg font-semibold text-slate-100">
               {formatAmount(summary.assets, 2, baseCurrency)}
             </p>
           </div>
@@ -574,26 +577,6 @@ export function AccountsPage() {
                       <p className="font-mono text-base font-semibold text-slate-100">
                         {formatAmount(currentBalance, account.precision, account.currency_unit)}
                       </p>
-                      {(account.type === 'bank' || account.type === 'cash') &&
-                        (reservedByAcc.get(account.id) ?? 0) > 0 && (
-                          <p className="mt-1 font-mono text-[10px] text-sky-300">
-                            {t('accounts.reserved')}{' '}
-                            {formatAmount(
-                              reservedByAcc.get(account.id) ?? 0,
-                              account.precision,
-                              account.currency_unit,
-                            )}
-                            {' · '}
-                            <span className="text-slate-300">
-                              {t('accounts.available')}{' '}
-                              {formatAmount(
-                                currentBalance - (reservedByAcc.get(account.id) ?? 0),
-                                account.precision,
-                                account.currency_unit,
-                              )}
-                            </span>
-                          </p>
-                        )}
                       {hasTxDelta && (
                         <p className="font-mono text-[10px] text-slate-500">
                           {t('accounts.initial')}{' '}

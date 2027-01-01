@@ -90,7 +90,91 @@ describe('executionGrid domain engine', () => {
     const grocRow = foodRow.children.find((c) => c.category.id === 'cat-groc')!;
     expect(grocRow.trafficLightMonths[2]).toBe('green'); // 300 / 500 = 60% < 80%
 
-    // Net actual cashflow in March: 2000 - 550 - 400 = 1050
-    expect(grid.actualNetCashflowMonths[2]).toBe(1050);
+    // Net actual cashflow in March: 2000 - 550 = 1450 (savings transfer is liquid-to-liquid neutral)
+    expect(grid.actualNetCashflowMonths[2]).toBe(1450);
+  });
+
+  it('tracks investment inflows/outflows, debt disbursements/repayments, and accumulated liquid savings', async () => {
+    const accounts = [
+      {
+        id: 'acc-bank',
+        user_id: 'u1',
+        name: 'Bank',
+        type: 'bank' as const,
+        currency_unit: 'BOB',
+        precision: 2,
+        initial_balance: '1000.00',
+        is_archived: false,
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
+        deleted_at: null,
+      },
+      {
+        id: 'acc-inv',
+        user_id: 'u1',
+        name: 'Broker',
+        type: 'investment' as const,
+        currency_unit: 'BOB',
+        precision: 2,
+        initial_balance: '0.00',
+        is_archived: false,
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
+        deleted_at: null,
+      },
+      {
+        id: 'acc-debt',
+        user_id: 'u1',
+        name: 'Loan',
+        type: 'debt' as const,
+        currency_unit: 'BOB',
+        precision: 2,
+        initial_balance: '0.00',
+        is_archived: false,
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
+        deleted_at: null,
+      },
+    ];
+
+    const categories: Category[] = [
+      makeCat('cat-inc-p', 'Income', 'income'),
+      makeCat('cat-inc', 'Salary', 'income', 'cat-inc-p'),
+      makeCat('cat-inv-p', 'Investments', 'investment'),
+      makeCat('cat-inv', 'Index Fund', 'investment', 'cat-inv-p'),
+      makeCat('cat-debt-p', 'Debts', 'debt'),
+      makeCat('cat-debt', 'Loan Principal', 'debt', 'cat-debt-p'),
+    ];
+
+    const txs: Transaction[] = [
+      makeTx({ type: 'income', account_id: 'acc-bank', category_id: 'cat-inc', amount: '3000', transaction_date: '2026-01-05T12:00:00Z' }),
+      // Debt disbursement into bank (+2000)
+      makeTx({ type: 'transfer', account_id: 'acc-debt', to_account_id: 'acc-bank', category_id: null, amount: '2000', to_amount: '2000', transaction_date: '2026-01-10T12:00:00Z' }),
+      // Debt payment (-500)
+      makeTx({ type: 'transfer', account_id: 'acc-bank', to_account_id: 'acc-debt', category_id: 'cat-debt', amount: '500', to_amount: '500', transaction_date: '2026-01-15T12:00:00Z' }),
+      // Investment contribution (-1200)
+      makeTx({ type: 'transfer', account_id: 'acc-bank', to_account_id: 'acc-inv', category_id: 'cat-inv', amount: '1200', to_amount: '1200', transaction_date: '2026-01-20T12:00:00Z' }),
+      // Investment withdrawal (+400)
+      makeTx({ type: 'transfer', account_id: 'acc-inv', to_account_id: 'acc-bank', category_id: 'cat-inv', amount: '400', to_amount: '400', transaction_date: '2026-01-25T12:00:00Z' }),
+    ];
+
+    const { computeAnnualLiquidSeries } = await import('./cashflow');
+    const planIndex = buildAnnualPlanIndex([], 2026, 'default');
+    const inflowIndex = buildAnnualPlanIndex([], 2026, 'inflow');
+    const execIndex = buildAnnualExecutionIndex(txs, categories, 2026, accounts, 'BOB');
+    const liquidSeries = computeAnnualLiquidSeries(2026, accounts, txs, 'BOB', []);
+    const grid = computeAnnualComparisonGrid(categories, planIndex, execIndex, {
+      inflowPlanIndex: inflowIndex,
+      annualLiquidSeries: liquidSeries,
+    });
+
+    // Jan (index 0): Operating = +3000; Capital = +2000 - 500 + 400 - 1200 = +700; Net = +3700
+    // Accumulated liquid savings: initial 1000 + 3700 = 4700
+    expect(grid.actualOperatingNetMonths[0]).toBe(3000);
+    expect(grid.debtDisbursements.actualMonths[0]).toBe(2000);
+    expect(grid.investmentInflows.actualMonthlyTotals[0]).toBe(400);
+    expect(grid.actualCapitalNetMonths[0]).toBe(700);
+    expect(grid.actualNetCashflowMonths[0]).toBe(3700);
+    expect(grid.actualAccumulatedSavingsMonths[0]).toBe(4700);
   });
 });

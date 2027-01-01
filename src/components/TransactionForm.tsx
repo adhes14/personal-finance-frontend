@@ -1,6 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
 import { AlertTriangle, ArrowLeftRight, Info } from 'lucide-react';
 import { getErrorMessage } from '../api/errors';
+import { db } from '../db/database';
 import { saveLocalRecord } from '../db/mutations';
 import type { QuickAddFormState } from '../domain/aiQuickAdd';
 import { getMonthLabelShort } from '../domain/annualPlan';
@@ -13,8 +15,8 @@ import {
   computeAccountBalances,
   computeCategoryMonthRemaining,
   getCurrentYearMonth,
-  getGoalCategoryTypeForAccount,
   getTodayDateInputValue,
+  getTransferCategoryContext,
   isDualUnitTransfer,
   resolveFrozenRateForTransaction,
   toDateInputValue,
@@ -265,9 +267,16 @@ export function TransactionForm({
     }
   }, [type, accountId, toAccountId, destinationOptions]);
 
+  const monthlyClosings = useLiveQuery(
+    () => db.monthlyClosings.filter((c) => c.deleted_at === null).toArray(),
+    [],
+    [],
+  );
+
   const dualUnit = type === 'transfer' && isDualUnitTransfer(fromAccount, toAccount);
-  const goalCategoryType: CategoryType | null =
-    type === 'transfer' ? getGoalCategoryTypeForAccount(toAccount) : null;
+  const transferCategoryCtx =
+    type === 'transfer' ? getTransferCategoryContext(fromAccount, toAccount) : null;
+  const goalCategoryType: CategoryType | null = transferCategoryCtx?.categoryType ?? null;
 
   const categoryTypeNeeded: CategoryType | null =
     type === 'transfer' ? goalCategoryType : type;
@@ -306,6 +315,15 @@ export function TransactionForm({
     return getCurrentYearMonth();
   }, [transactionDate]);
 
+  const isSelectedPeriodClosed = useMemo(
+    () =>
+      monthlyClosings.some(
+        (c) =>
+          c.year === selectedCategoryPeriod.year && c.month === selectedCategoryPeriod.month,
+      ),
+    [monthlyClosings, selectedCategoryPeriod.year, selectedCategoryPeriod.month],
+  );
+
   const categoryRemaining = useMemo(() => {
     if (!categoryId || !categoryTypeNeeded) return null;
     return computeCategoryMonthRemaining({
@@ -314,8 +332,18 @@ export function TransactionForm({
       month: selectedCategoryPeriod.month,
       annualPlans,
       transactions,
+      flowDirection: transferCategoryCtx?.direction === 'inflow' ? 'inflow' : 'default',
+      accounts,
     });
-  }, [categoryId, categoryTypeNeeded, selectedCategoryPeriod, annualPlans, transactions]);
+  }, [
+    categoryId,
+    categoryTypeNeeded,
+    selectedCategoryPeriod,
+    annualPlans,
+    transactions,
+    transferCategoryCtx?.direction,
+    accounts,
+  ]);
 
   const categoryRemainingPeriodLabel = `${getMonthLabelShort(selectedCategoryPeriod.month, locale)} ${selectedCategoryPeriod.year}`;
 
@@ -556,19 +584,34 @@ export function TransactionForm({
             </div>
           )}
 
-          {goalCategoryType && toAccount ? (
+          {goalCategoryType && toAccount && transferCategoryCtx ? (
             <div>
               <label
                 htmlFor={`${fieldPrefix}-goal-category`}
-                className="mb-1 block text-xs font-medium text-slate-300"
+                className="mb-1 flex flex-wrap items-center justify-between gap-1 text-xs font-medium text-slate-300"
               >
-                {t('quickAdd.goalCategory')}{' '}
-                <span className="text-slate-500">
-                  {t('quickAdd.goalCategoryMeta', {
-                    opt: t('common.optional'),
-                    type: getCategoryTypeLabel(goalCategoryType, locale),
-                  })}
+                <span>
+                  {t('quickAdd.goalCategory')}{' '}
+                  <span className="text-slate-500">
+                    {t('quickAdd.goalCategoryMeta', {
+                      opt: t('common.optional'),
+                      type: getCategoryTypeLabel(goalCategoryType, locale),
+                    })}
+                  </span>
                 </span>
+                {transferCategoryCtx.categoryType === 'investment' && (
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                      transferCategoryCtx.direction === 'inflow'
+                        ? 'bg-emerald-500/15 text-emerald-300'
+                        : 'bg-sky-500/15 text-sky-300'
+                    }`}
+                  >
+                    {transferCategoryCtx.direction === 'inflow'
+                      ? t('quickAdd.invInflowBadge')
+                      : t('quickAdd.invOutflowBadge')}
+                  </span>
+                )}
               </label>
               <CategoryCombobox
                 id={`${fieldPrefix}-goal-category`}
@@ -606,6 +649,13 @@ export function TransactionForm({
               {t('quickAdd.neutralTransferHint')}
             </p>
           )}
+        </div>
+      )}
+
+      {isSelectedPeriodClosed && (
+        <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+          <span>{t('quickAdd.closedMonthWarning', { period: categoryRemainingPeriodLabel })}</span>
         </div>
       )}
 
