@@ -3,6 +3,7 @@ import { AdminRoute } from './components/AdminRoute';
 import { AuthProvider } from './auth/AuthContext';
 import { ConfirmProvider } from './components/ConfirmDialogContext';
 import { ProtectedRoute } from './components/ProtectedRoute';
+import { AiVoiceProvider } from './components/AiVoiceContext';
 import { QuickAddProvider } from './components/QuickAddContext';
 import { I18nProvider } from './i18n/I18nContext';
 import { AccountsPage } from './pages/AccountsPage';
@@ -31,7 +32,8 @@ export function App() {
           <AuthProvider>
             <ConfirmProvider>
               <QuickAddProvider>
-                <Routes>
+                <AiVoiceProvider>
+                  <Routes>
               <Route path="/login" element={<LoginPage />} />
               <Route path="/request-access" element={<RequestAccessPage />} />
               <Route path="/register" element={<Navigate to="/request-access" replace />} />
@@ -127,7 +129,8 @@ export function App() {
                 }
               />
               <Route path="*" element={<Navigate to="/" replace />} />
-              </Routes>
+                  </Routes>
+                </AiVoiceProvider>
               </QuickAddProvider>
             </ConfirmProvider>
           </AuthProvider>

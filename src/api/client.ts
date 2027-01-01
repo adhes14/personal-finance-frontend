@@ -6,7 +6,7 @@ import type {
   TemporaryPasswordResult,
   UpdateAdminUserInput,
 } from '../types/admin';
-import type { ParseTransactionRequest, ParseTransactionResponse } from '../types/ai';
+import type { ParseAudioMetadata, ParseAudioResponse } from '../types/ai';
 import type { AIStatus, AuthResponse, UserProfile } from '../types/domain';
 import type { SyncRequest, SyncResponse } from '../types/sync';
 import { ApiError } from './errors';
@@ -102,7 +102,7 @@ async function parseErrorMessage(res: Response): Promise<string> {
 
 async function rawFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
-  if (init.body && !headers.has('Content-Type')) {
+  if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
   if (accessToken && !headers.has('Authorization')) {
@@ -446,14 +446,26 @@ export const apiClient = {
     return (await res.json()) as SyncResponse;
   },
 
-  async parseTransactionWithAi(payload: ParseTransactionRequest): Promise<ParseTransactionResponse> {
-    const res = await authenticatedFetch('/api/v1/ai/parse-transaction', {
+  async parseAudioTransactionsWithAi(
+    audio: Blob,
+    metadata: ParseAudioMetadata,
+  ): Promise<ParseAudioResponse> {
+    const extension = audio.type.includes('mp4')
+      ? 'm4a'
+      : audio.type.includes('ogg')
+        ? 'ogg'
+        : 'webm';
+    const formData = new FormData();
+    formData.append('audio', audio, `recording.${extension}`);
+    formData.append('metadata', JSON.stringify(metadata));
+
+    const res = await authenticatedFetch('/api/v1/ai/parse-audio', {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: formData,
     });
     if (!res.ok) {
       throw new ApiError(await parseErrorMessage(res), res.status);
     }
-    return (await res.json()) as ParseTransactionResponse;
+    return (await res.json()) as ParseAudioResponse;
   },
 };

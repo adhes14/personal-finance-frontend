@@ -23,8 +23,7 @@ export interface AiCategoryContext {
   type: CategoryType;
 }
 
-export interface ParseTransactionRequest {
-  text: string;
+export interface ParseAudioMetadata {
   today: string;
   locale: string;
   base_currency: string;
@@ -32,7 +31,7 @@ export interface ParseTransactionRequest {
   categories: AiCategoryContext[];
 }
 
-export interface ParseTransactionResponse {
+export interface ParsedTransactionDraft {
   type: 'expense' | 'income' | 'transfer';
   amount?: string;
   to_amount?: string;
@@ -42,5 +41,9 @@ export interface ParseTransactionResponse {
   transaction_date?: string;
   note: string;
   warnings?: AiWarningCode[];
+}
+
+export interface ParseAudioResponse {
+  transactions: ParsedTransactionDraft[];
   remaining_today: number;
 }

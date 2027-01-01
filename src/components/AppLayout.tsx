@@ -19,6 +19,7 @@ import {
 import { useAuth } from '../auth/AuthContext';
 import type { TranslationKey } from '../i18n';
 import { useI18n } from '../i18n/I18nContext';
+import { AiVoiceModal } from './AiVoiceModal';
 import { PwaInstallBanner } from './PwaInstallBanner';
 import { QuickAddFab } from './QuickAddFab';
 import { QuickAddTransactionModal } from './QuickAddTransactionModal';
@@ -178,6 +179,7 @@ export function AppLayout({ children, wide = false }: { children: ReactNode; wid
 
       <QuickAddFab />
       <QuickAddTransactionModal />
+      <AiVoiceModal />
     </div>
   );
 }
