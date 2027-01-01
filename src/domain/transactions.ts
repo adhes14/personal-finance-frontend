@@ -2,12 +2,14 @@ import { getIntlLocale, t } from '../i18n';
 import type {
   Account,
   AccountType,
+  AnnualPlan,
   Category,
   CategoryType,
   ExchangeRate,
   Transaction,
   TransactionType,
 } from '../types/domain';
+import { ACCOUNT_TYPES_ORDERED, getAccountTypeLabel } from './currencies';
 import { normalizeDecimalString, resolveExchangeRate, validateDecimalInput } from './decimal';
 
 export const GOAL_ACCOUNT_TO_CATEGORY_TYPE: Partial<Record<AccountType, CategoryType>> = {
@@ -568,6 +570,131 @@ export function buildCategorySelectOptions(
   return buildGroupedCategoryOptions(categories, type, includeArchivedIds).flatMap(
     (group) => group.options,
   );
+}
+
+export interface AccountSelectOption {
+  id: string;
+  name: string;
+  type: AccountType;
+  currencyUnit: string;
+  label: string;
+  isArchived: boolean;
+}
+
+export interface AccountSelectGroup {
+  type: AccountType;
+  typeLabel: string;
+  options: AccountSelectOption[];
+}
+
+export interface BuildGroupedAccountOptionsParams {
+  includeIds?: string[];
+  excludeIds?: string[];
+  excludeTypes?: AccountType[];
+}
+
+/**
+ * Groups accounts by AccountType in the canonical order
+ * (cash -> bank -> savings -> investment -> debt), sorted alphabetically
+ * within each group and omitting empty groups.
+ */
+export function buildGroupedAccountOptions(
+  accounts: Account[],
+  params: BuildGroupedAccountOptionsParams = {},
+): AccountSelectGroup[] {
+  const includeSet = new Set(params.includeIds ?? []);
+  const excludeSet = new Set(params.excludeIds ?? []);
+  const excludedTypes = new Set(params.excludeTypes ?? []);
+  const archivedSuffix = ` ${t('common.archivedParen')}`;
+
+  const byType = new Map<AccountType, Account[]>();
+
+  for (const acc of accounts) {
+    if (acc.deleted_at !== null) continue;
+    if (excludeSet.has(acc.id)) continue;
+    const isIncluded = includeSet.has(acc.id);
+    if (acc.is_archived && !isIncluded) continue;
+    if (excludedTypes.has(acc.type) && !isIncluded) continue;
+
+    const bucket = byType.get(acc.type);
+    if (bucket) {
+      bucket.push(acc);
+    } else {
+      byType.set(acc.type, [acc]);
+    }
+  }
+
+  const groups: AccountSelectGroup[] = [];
+  for (const acctType of ACCOUNT_TYPES_ORDERED) {
+    const list = byType.get(acctType);
+    if (!list || list.length === 0) continue;
+    list.sort((a, b) => a.name.localeCompare(b.name));
+    groups.push({
+      type: acctType,
+      typeLabel: getAccountTypeLabel(acctType),
+      options: list.map((acc) => {
+        const unit = acc.currency_unit.toUpperCase();
+        const baseLabel = `${acc.name} (${unit})`;
+        return {
+          id: acc.id,
+          name: acc.name,
+          type: acc.type,
+          currencyUnit: unit,
+          label: acc.is_archived ? `${baseLabel}${archivedSuffix}` : baseLabel,
+          isArchived: acc.is_archived,
+        };
+      }),
+    });
+  }
+
+  return groups;
+}
+
+export interface CategoryMonthRemaining {
+  planned: number;
+  actual: number;
+  remaining: number;
+  hasPlan: boolean;
+}
+
+/**
+ * Computes a category's monthly budget execution in base currency
+ * using immutable frozen_exchange_rate values (ignoring adjustments and valuations).
+ */
+export function computeCategoryMonthRemaining(params: {
+  categoryId: string;
+  year: number;
+  month: number;
+  annualPlans: AnnualPlan[];
+  transactions: Transaction[];
+}): CategoryMonthRemaining {
+  const { categoryId, year, month, annualPlans, transactions } = params;
+
+  let planned = 0;
+  for (const plan of annualPlans) {
+    if (plan.deleted_at !== null) continue;
+    if (plan.category_id !== categoryId || plan.year !== year || plan.month !== month) continue;
+    const val = Number(plan.planned_amount);
+    if (Number.isFinite(val)) planned += val;
+  }
+
+  let actual = 0;
+  for (const tx of transactions) {
+    if (tx.deleted_at !== null) continue;
+    if (tx.type === 'adjustment' || tx.type === 'valuation') continue;
+    if (tx.category_id !== categoryId) continue;
+    const ym = getTransactionYearMonth(tx);
+    if (ym.year !== year || ym.month !== month) continue;
+    const baseVal = getTransactionBaseAmount(tx);
+    if (Number.isFinite(baseVal)) actual += baseVal;
+  }
+
+  return {
+    planned,
+    actual,
+    remaining: planned - actual,
+    hasPlan: planned > 0,
+  };
 }
 
 export type TransactionGroupBy = 'day' | 'week' | 'category' | 'account' | 'none';

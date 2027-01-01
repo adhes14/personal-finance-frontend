@@ -7,12 +7,16 @@ import { useAuth } from '../auth/AuthContext';
 import { db } from '../db/database';
 import { saveLocalRecord } from '../db/mutations';
 import { mergeAiResultIntoForm } from '../domain/aiQuickAdd';
-import { getAccountTypeLabel, getCategoryTypeLabel } from '../domain/currencies';
+import { getMonthLabelShort } from '../domain/annualPlan';
+import { getCategoryTypeLabel } from '../domain/currencies';
 import { formatAmount, formatDecimalForInput, formatRatePreview } from '../domain/decimal';
 import {
+  buildGroupedAccountOptions,
   buildGroupedCategoryOptions,
   calculateImplicitRate,
   computeAccountBalances,
+  computeCategoryMonthRemaining,
+  getCurrentYearMonth,
   getGoalCategoryTypeForAccount,
   getTodayDateInputValue,
   isDualUnitTransfer,
@@ -24,6 +28,7 @@ import type { TranslationKey } from '../i18n';
 import { useI18n } from '../i18n/I18nContext';
 import type { ParseTransactionResponse } from '../types/ai';
 import type { CategoryType } from '../types/domain';
+import { AccountCombobox } from './AccountCombobox';
 import { CategoryCombobox } from './CategoryCombobox';
 import { QuickAddAiBar } from './QuickAddAiBar';
 import { useQuickAdd, type QuickAddDefaultType } from './QuickAddContext';
@@ -82,6 +87,11 @@ export function QuickAddTransactionModal() {
   );
   const transactions = useLiveQuery(
     () => db.transactions.filter((tx) => tx.deleted_at === null).toArray(),
+    [],
+    [],
+  );
+  const annualPlans = useLiveQuery(
+    () => db.annualPlans.filter((p) => p.deleted_at === null).toArray(),
     [],
     [],
   );
@@ -189,10 +199,13 @@ export function QuickAddTransactionModal() {
 
     const storedAccId =
       typeof window !== 'undefined' ? window.localStorage.getItem(LAST_ACCOUNT_STORAGE_KEY) : null;
+    const initialSourceOptions = buildGroupedAccountOptions(activeAccounts, {
+      excludeTypes: defaultType === 'expense' ? ['investment'] : undefined,
+    }).flatMap((g) => g.options);
     const defaultFrom =
-      activeAccounts.find((a) => a.id === defaultAccountId)?.id ??
-      activeAccounts.find((a) => a.id === storedAccId)?.id ??
-      activeAccounts[0]?.id ??
+      initialSourceOptions.find((a) => a.id === defaultAccountId)?.id ??
+      initialSourceOptions.find((a) => a.id === storedAccId)?.id ??
+      initialSourceOptions[0]?.id ??
       '';
     const defaultTo = activeAccounts.find((a) => a.id !== defaultFrom)?.id ?? '';
 
@@ -207,6 +220,29 @@ export function QuickAddTransactionModal() {
     setNote('');
   }, [isOpen, editingTransaction, defaultType, defaultDate, defaultAccountId, activeAccounts.length]);
 
+  const sourceAccountGroups = useMemo(() => {
+    const includeIds: string[] = [];
+    if (editingTransaction?.account_id) includeIds.push(editingTransaction.account_id);
+    return buildGroupedAccountOptions(accounts, {
+      includeIds,
+      excludeTypes: type === 'expense' ? ['investment'] : undefined,
+    });
+  }, [accounts, editingTransaction?.account_id, type, locale]);
+
+  const sourceAccountOptions = useMemo(
+    () => sourceAccountGroups.flatMap((g) => g.options),
+    [sourceAccountGroups],
+  );
+
+  // If switching to expense (or accounts change) leaves an invalid source account selected, fall back to the first eligible option
+  useEffect(() => {
+    if (!isOpen || sourceAccountOptions.length === 0) return;
+    if (!accountId || !sourceAccountOptions.some((opt) => opt.id === accountId)) {
+      setAccountId(sourceAccountOptions[0].id);
+      setManualFrozenRate('');
+    }
+  }, [isOpen, sourceAccountOptions, accountId]);
+
   const fromAccount = useMemo(
     () => activeAccounts.find((a) => a.id === accountId) ?? null,
     [activeAccounts, accountId],
@@ -216,19 +252,28 @@ export function QuickAddTransactionModal() {
     [activeAccounts, toAccountId],
   );
 
+  const destinationAccountGroups = useMemo(() => {
+    const includeIds: string[] = [];
+    if (editingTransaction?.to_account_id) includeIds.push(editingTransaction.to_account_id);
+    return buildGroupedAccountOptions(accounts, {
+      includeIds,
+      excludeIds: accountId ? [accountId] : undefined,
+    });
+  }, [accounts, editingTransaction?.to_account_id, accountId, locale]);
+
   const destinationOptions = useMemo(
-    () => activeAccounts.filter((a) => a.id !== accountId),
-    [activeAccounts, accountId],
+    () => destinationAccountGroups.flatMap((g) => g.options),
+    [destinationAccountGroups],
   );
 
   // Keep destination distinct from source when switching to transfer or changing source
   useEffect(() => {
     if (type !== 'transfer') return;
     if (!toAccountId || toAccountId === accountId) {
-      const next = activeAccounts.find((a) => a.id !== accountId);
+      const next = destinationOptions[0];
       setToAccountId(next?.id ?? '');
     }
-  }, [type, accountId, toAccountId, activeAccounts]);
+  }, [type, accountId, toAccountId, destinationOptions]);
 
   const dualUnit = type === 'transfer' && isDualUnitTransfer(fromAccount, toAccount);
   const goalCategoryType: CategoryType | null =
@@ -258,6 +303,31 @@ export function QuickAddTransactionModal() {
       setCategoryId('');
     }
   }, [categoryTypeNeeded, categoryOptions, categoryId]);
+
+  const selectedCategoryPeriod = useMemo(() => {
+    const match = /^(\d{4})-(\d{2})/.exec(transactionDate.trim());
+    if (match) {
+      const year = Number(match[1]);
+      const month = Number(match[2]);
+      if (Number.isFinite(year) && Number.isFinite(month) && month >= 1 && month <= 12) {
+        return { year, month };
+      }
+    }
+    return getCurrentYearMonth();
+  }, [transactionDate]);
+
+  const categoryRemaining = useMemo(() => {
+    if (!categoryId || !categoryTypeNeeded) return null;
+    return computeCategoryMonthRemaining({
+      categoryId,
+      year: selectedCategoryPeriod.year,
+      month: selectedCategoryPeriod.month,
+      annualPlans,
+      transactions,
+    });
+  }, [categoryId, categoryTypeNeeded, selectedCategoryPeriod, annualPlans, transactions]);
+
+  const categoryRemainingPeriodLabel = `${getMonthLabelShort(selectedCategoryPeriod.month, locale)} ${selectedCategoryPeriod.year}`;
 
   const implicitRatePreview = useMemo(() => {
     if (!dualUnit) return null;
@@ -542,21 +612,17 @@ export function QuickAddTransactionModal() {
               <label htmlFor="qa-account" className="mb-1 block text-xs font-medium text-slate-300">
                 {type === 'transfer' ? t('quickAdd.fromAccount') : t('common.account')}
               </label>
-              <select
+              <AccountCombobox
                 id="qa-account"
+                required
+                groups={sourceAccountGroups}
                 value={accountId}
-                onChange={(e) => {
-                  setAccountId(e.target.value);
+                onChange={(nextId) => {
+                  setAccountId(nextId);
                   setManualFrozenRate('');
                 }}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-slate-100 outline-none focus:border-emerald-500"
-              >
-                {activeAccounts.map((acc) => (
-                  <option key={acc.id} value={acc.id}>
-                    {acc.name} ({acc.currency_unit.toUpperCase()})
-                  </option>
-                ))}
-              </select>
+                placeholder={t('quickAdd.selectAccount')}
+              />
               {fromAccount && (
                 <p className="mt-1 flex items-center justify-between gap-2 px-0.5 text-[11px] text-slate-400">
                   <span>{t('common.balance')}</span>
@@ -586,21 +652,17 @@ export function QuickAddTransactionModal() {
                   <p className="text-xs text-amber-300">{t('quickAdd.addSecondAccount')}</p>
                 ) : (
                   <>
-                    <select
+                    <AccountCombobox
                       id="qa-to-account"
+                      required
+                      groups={destinationAccountGroups}
                       value={toAccountId}
-                      onChange={(e) => {
-                        setToAccountId(e.target.value);
+                      onChange={(nextId) => {
+                        setToAccountId(nextId);
                         setManualFrozenRate('');
                       }}
-                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
-                    >
-                      {destinationOptions.map((acc) => (
-                        <option key={acc.id} value={acc.id}>
-                          {acc.name} ({acc.currency_unit.toUpperCase()} · {getAccountTypeLabel(acc.type, locale)})
-                        </option>
-                      ))}
-                    </select>
+                      placeholder={t('quickAdd.selectAccount')}
+                    />
                     {toAccount && (
                       <p className="mt-1 flex items-center justify-between gap-2 px-0.5 text-[11px] text-slate-400">
                         <span>{t('common.balance')}</span>
@@ -678,6 +740,26 @@ export function QuickAddTransactionModal() {
                     emptyLabel={t('quickAdd.noGoalLink')}
                     placeholder={t('quickAdd.noGoalLink')}
                   />
+                  {categoryRemaining && (
+                    <p className="mt-1 flex items-center justify-between gap-2 px-0.5 text-[11px] text-slate-400">
+                      <span>{t('quickAdd.categoryRemaining', { period: categoryRemainingPeriodLabel })}</span>
+                      {!categoryRemaining.hasPlan && categoryRemaining.actual === 0 ? (
+                        <span className="text-slate-500">{t('common.noPlan')}</span>
+                      ) : (
+                        <span
+                          className={`font-mono tabular-nums ${
+                            categoryRemaining.remaining < 0
+                              ? 'text-rose-400'
+                              : categoryRemaining.remaining > 0
+                                ? 'text-emerald-400'
+                                : 'text-slate-300'
+                          }`}
+                        >
+                          {formatAmount(categoryRemaining.remaining, 2, baseCurrency)}
+                        </span>
+                      )}
+                    </p>
+                  )}
                 </div>
               ) : (
                 <p className="flex items-center gap-1.5 text-[11px] text-slate-400">
@@ -702,6 +784,26 @@ export function QuickAddTransactionModal() {
                 onChange={setCategoryId}
                 placeholder={t('quickAdd.selectCategoryType', { type: getCategoryTypeLabel(type, locale).toLowerCase() })}
               />
+              {categoryRemaining && (
+                <p className="mt-1 flex items-center justify-between gap-2 px-0.5 text-[11px] text-slate-400">
+                  <span>{t('quickAdd.categoryRemaining', { period: categoryRemainingPeriodLabel })}</span>
+                  {!categoryRemaining.hasPlan && categoryRemaining.actual === 0 ? (
+                    <span className="text-slate-500">{t('common.noPlan')}</span>
+                  ) : (
+                    <span
+                      className={`font-mono tabular-nums ${
+                        categoryRemaining.remaining < 0
+                          ? 'text-rose-400'
+                          : categoryRemaining.remaining > 0
+                            ? 'text-emerald-400'
+                            : 'text-slate-300'
+                      }`}
+                    >
+                      {formatAmount(categoryRemaining.remaining, 2, baseCurrency)}
+                    </span>
+                  )}
+                </p>
+              )}
               {categoryOptions.length === 0 && (
                 <p className="mt-1 text-[11px] text-amber-300">
                   {t('quickAdd.noCategoriesForType', { type: getCategoryTypeLabel(type, locale).toLowerCase() })}

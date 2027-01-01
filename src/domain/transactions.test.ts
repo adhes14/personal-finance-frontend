@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import type { Account, Category, ExchangeRate, Transaction } from '../types/domain';
+import type { Account, AnnualPlan, Category, ExchangeRate, Transaction } from '../types/domain';
 import {
+  buildGroupedAccountOptions,
   buildGroupedCategoryOptions,
   calculateImplicitRate,
   compareTransactionsByRecency,
   computeAccountBalances,
+  computeCategoryMonthRemaining,
   formatCategoryPath,
   getTransactionBaseAmount,
   getTransactionWeekRange,
@@ -594,3 +596,156 @@ describe('transaction recency sorting and grouping', () => {
   });
 });
 
+describe('buildGroupedAccountOptions', () => {
+  const cashAcc = makeAccount('a-cash', 'Wallet', 'cash', 'BOB');
+  const bankB = makeAccount('a-bank-b', 'Mercantil', 'bank', 'USD');
+  const bankA = makeAccount('a-bank-a', 'Banco Unión', 'bank', 'BOB');
+  const savAcc = makeAccount('a-sav', 'Emergency', 'savings', 'USD');
+  const invAcc = makeAccount('a-inv', 'Brokerage', 'investment', 'USD');
+  const debtAcc = makeAccount('a-debt', 'Visa', 'debt', 'BOB');
+  const archivedAcc: Account = {
+    ...makeAccount('a-arch', 'Old Bank', 'bank', 'BOB'),
+    is_archived: true,
+  };
+  const deletedAcc: Account = {
+    ...makeAccount('a-del', 'Deleted Cash', 'cash', 'BOB'),
+    deleted_at: '2026-01-01T00:00:00.000Z',
+  };
+
+  it('orders groups cash -> bank -> savings -> investment -> debt and sorts accounts within each group', () => {
+    const groups = buildGroupedAccountOptions([
+      debtAcc,
+      invAcc,
+      bankB,
+      savAcc,
+      deletedAcc,
+      archivedAcc,
+      cashAcc,
+      bankA,
+    ]);
+
+    expect(groups.map((g) => g.type)).toEqual(['cash', 'bank', 'savings', 'investment', 'debt']);
+    expect(groups[1].options.map((o) => o.name)).toEqual(['Banco Unión', 'Mercantil']);
+    expect(groups[0].options[0].label).toBe('Wallet (BOB)');
+  });
+
+  it('excludes investment accounts when excludeTypes includes investment, unless preserved via includeIds', () => {
+    const groups = buildGroupedAccountOptions([cashAcc, bankA, savAcc, invAcc, debtAcc], {
+      excludeTypes: ['investment'],
+    });
+    expect(groups.map((g) => g.type)).toEqual(['cash', 'bank', 'savings', 'debt']);
+
+    const withPreserved = buildGroupedAccountOptions([cashAcc, invAcc, archivedAcc], {
+      excludeTypes: ['investment'],
+      includeIds: [invAcc.id, archivedAcc.id],
+    });
+    expect(withPreserved.map((g) => g.type)).toEqual(['cash', 'bank', 'investment']);
+  });
+
+  it('excludes specific account IDs and omits empty groups', () => {
+    const groups = buildGroupedAccountOptions([cashAcc, bankA], {
+      excludeIds: [cashAcc.id],
+    });
+    expect(groups.map((g) => g.type)).toEqual(['bank']);
+    expect(groups[0].options.map((o) => o.id)).toEqual([bankA.id]);
+  });
+});
+
+describe('computeCategoryMonthRemaining', () => {
+  function makePlan(id: string, categoryId: string, year: number, month: number, amount: string): AnnualPlan {
+    return {
+      id,
+      user_id: 'u1',
+      category_id: categoryId,
+      year,
+      month,
+      planned_amount: amount,
+      is_override: false,
+      created_at: '2026-01-01T00:00:00.000Z',
+      updated_at: '2026-01-01T00:00:00.000Z',
+      deleted_at: null,
+    };
+  }
+
+  function makeTx(
+    id: string,
+    type: Transaction['type'],
+    categoryId: string | null,
+    amount: string,
+    date: string,
+    frozenRate = '1.00000000',
+    deletedAt: string | null = null,
+  ): Transaction {
+    return {
+      id,
+      user_id: 'u1',
+      type,
+      account_id: 'acc-1',
+      to_account_id: null,
+      category_id: categoryId,
+      amount,
+      to_amount: null,
+      frozen_exchange_rate: frozenRate,
+      implicit_rate: null,
+      transaction_date: date,
+      note: '',
+      recurring_template_id: null,
+      created_at: '2026-01-01T00:00:00.000Z',
+      updated_at: '2026-01-01T00:00:00.000Z',
+      deleted_at: deletedAt,
+    };
+  }
+
+  it('computes positive remaining and negative overspend in base currency for the selected month', () => {
+    const plans = [
+      makePlan('p1', 'c-food', 2027, 1, '500.00'),
+      makePlan('p2', 'c-food', 2027, 2, '200.00'),
+    ];
+    const txs = [
+      makeTx('t1', 'expense', 'c-food', '100.00', '2027-01-05'),
+      makeTx('t2', 'expense', 'c-food', '20.00', '2027-01-10', '7.00000000'), // 140 base
+      makeTx('t3', 'adjustment', 'c-food', '999.00', '2027-01-12'),
+      makeTx('t4', 'valuation', 'c-food', '999.00', '2027-01-12'),
+      makeTx('t5', 'expense', 'c-food', '50.00', '2027-01-15', '1.00000000', '2027-01-16T00:00:00.000Z'),
+      makeTx('t6', 'expense', 'c-food', '350.00', '2027-02-01'),
+    ];
+
+    const jan = computeCategoryMonthRemaining({
+      categoryId: 'c-food',
+      year: 2027,
+      month: 1,
+      annualPlans: plans,
+      transactions: txs,
+    });
+    expect(jan).toEqual({ planned: 500, actual: 240, remaining: 260, hasPlan: true });
+
+    const feb = computeCategoryMonthRemaining({
+      categoryId: 'c-food',
+      year: 2027,
+      month: 2,
+      annualPlans: plans,
+      transactions: txs,
+    });
+    expect(feb).toEqual({ planned: 200, actual: 350, remaining: -150, hasPlan: true });
+  });
+
+  it('handles unplanned categories with and without execution', () => {
+    const empty = computeCategoryMonthRemaining({
+      categoryId: 'c-other',
+      year: 2027,
+      month: 1,
+      annualPlans: [],
+      transactions: [],
+    });
+    expect(empty).toEqual({ planned: 0, actual: 0, remaining: 0, hasPlan: false });
+
+    const spentUnplanned = computeCategoryMonthRemaining({
+      categoryId: 'c-other',
+      year: 2027,
+      month: 1,
+      annualPlans: [],
+      transactions: [makeTx('t1', 'expense', 'c-other', '75.50', '2027-01-03')],
+    });
+    expect(spentUnplanned).toEqual({ planned: 0, actual: 75.5, remaining: -75.5, hasPlan: false });
+  });
+});

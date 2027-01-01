@@ -11,7 +11,6 @@ import {
   Database,
   Download,
   Landmark,
-  Scale,
   ShieldCheck,
   Wifi,
   WifiOff,
@@ -24,7 +23,6 @@ import { AppLayout } from '../components/AppLayout';
 import { useQuickAdd } from '../components/QuickAddContext';
 import { db } from '../db/database';
 import { getMonthLabelsFull } from '../domain/annualPlan';
-import { getAccountTypeLabel } from '../domain/currencies';
 import {
   computeDashboardMetrics,
   type CategoryExecutionRow,
@@ -43,7 +41,6 @@ import type { TranslationKey } from '../i18n';
 import { useI18n } from '../i18n/I18nContext';
 import { useSync } from '../sync/SyncContext';
 import type { CategoryType } from '../types/domain';
-import { HealthBadge } from './ReconcilePage';
 
 const EXECUTION_TABS: Array<{ type: CategoryType; labelKey: TranslationKey }> = [
   { type: 'expense', labelKey: 'dashboard.tabExpenses' },
@@ -879,95 +876,6 @@ export function WorkspaceHomePage() {
           year={period.year}
           highlightedMonths={metrics.monthsIncluded}
         />
-
-        {/* Module 4: Accounts & Reconciliation Health */}
-        <section className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/60">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 px-5 py-3.5">
-            <div>
-              <h3 className="text-sm font-semibold text-slate-100">
-                {t('dashboard.accountsHealthTitle')}
-              </h3>
-              <p className="mt-0.5 text-xs text-slate-400">
-                {t('dashboard.accountsHealthSubtitle', { base: baseCurrency })}
-              </p>
-            </div>
-            <Link
-              to="/reconcile"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/20"
-            >
-              <Scale className="h-3.5 w-3.5" />
-              {t('dashboard.openReconcile')}
-            </Link>
-          </div>
-
-          {metrics.accountHealth.length === 0 ? (
-            <div className="px-6 py-10 text-center text-xs text-slate-500">
-              {t('dashboard.noActiveAccounts')}{' '}
-              <Link to="/accounts" className="font-medium text-emerald-400 underline">
-                {t('dashboard.createFirstAccount')}
-              </Link>
-              .
-            </div>
-          ) : (
-            <ul className="divide-y divide-slate-800/70">
-              {metrics.accountHealth.map((item) => {
-                const isSameCurrency =
-                  item.account.currency_unit.trim().toUpperCase() ===
-                  baseCurrency.trim().toUpperCase();
-                return (
-                  <li
-                    key={item.account.id}
-                    className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 transition hover:bg-slate-900/80"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="truncate text-sm font-medium text-slate-100">
-                          {item.account.name}
-                        </span>
-                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-slate-400">
-                          {getAccountTypeLabel(item.account.type, locale)}
-                        </span>
-                        <HealthBadge status={item.health.status} label={item.health.label} />
-                      </div>
-                      {item.lastCheckpoint && (
-                        <p className="mt-0.5 font-mono text-[11px] text-slate-500">
-                          {t('dashboard.lastCheckpoint', {
-                            date: item.lastCheckpoint.reconciled_at.slice(0, 10),
-                          })}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-4">
-                      <div className="text-right">
-                        <p className="font-mono text-sm font-semibold text-slate-100">
-                          {formatAmount(
-                            item.nativeBalance,
-                            item.account.precision,
-                            item.account.currency_unit,
-                          )}
-                        </p>
-                        {!isSameCurrency && (
-                          <p className="font-mono text-[11px] text-slate-400">
-                            {item.missingRate || item.baseBalance === null
-                              ? t('common.missingRate')
-                              : `≈ ${formatAmount(item.baseBalance, 2, baseCurrency)}`}
-                          </p>
-                        )}
-                      </div>
-                      <Link
-                        to={`/reconcile?account=${encodeURIComponent(item.account.id)}`}
-                        className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-emerald-500/40 hover:text-emerald-300"
-                      >
-                        {t('dashboard.reconcileBtn')}
-                      </Link>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </section>
 
         {/* Compact Local Sync & Privacy Footer */}
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/40 px-5 py-3 text-xs text-slate-400">

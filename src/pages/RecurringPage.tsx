@@ -19,7 +19,7 @@ import { useConfirm } from '../components/ConfirmDialogContext';
 import { db } from '../db/database';
 import { saveLocalRecord, saveLocalRecordsBatch, softDeleteLocalRecord } from '../db/mutations';
 import { getMonthLabelFull } from '../domain/annualPlan';
-import { getAccountTypeLabel, getCategoryTypeLabel } from '../domain/currencies';
+import { getCategoryTypeLabel } from '../domain/currencies';
 import {
   formatAmount,
   formatDecimalForInput,
@@ -32,6 +32,7 @@ import {
   getConfirmedTemplatesForMonth,
 } from '../domain/recurring';
 import {
+  buildGroupedAccountOptions,
   buildGroupedCategoryOptions,
   formatCategoryPath,
   getCurrentYearMonth,
@@ -41,6 +42,7 @@ import {
 import type { TranslationKey } from '../i18n';
 import { useI18n } from '../i18n/I18nContext';
 import type { CategoryType, RecurringTemplate, RecurringType } from '../types/domain';
+import { AccountCombobox } from '../components/AccountCombobox';
 import { CategoryCombobox } from '../components/CategoryCombobox';
 
 interface DraftOverride {
@@ -243,7 +245,10 @@ export function RecurringPage() {
   }
 
   function openCreateModal() {
-    const defaultFrom = activeAccounts[0]?.id ?? '';
+    const defaultSourceOptions = buildGroupedAccountOptions(activeAccounts, {
+      excludeTypes: ['investment'],
+    }).flatMap((g) => g.options);
+    const defaultFrom = defaultSourceOptions[0]?.id ?? '';
     const defaultTo = activeAccounts.find((a) => a.id !== defaultFrom)?.id ?? '';
     setEditingTemplate(null);
     setForm({
@@ -276,6 +281,51 @@ export function RecurringPage() {
     setFormError(null);
     setModalOpen(true);
   }
+
+  const formSourceAccountGroups = useMemo(() => {
+    const includeIds: string[] = [];
+    if (editingTemplate?.account_id) includeIds.push(editingTemplate.account_id);
+    return buildGroupedAccountOptions(accounts, {
+      includeIds,
+      excludeTypes: form.type === 'expense' ? ['investment'] : undefined,
+    });
+  }, [accounts, editingTemplate?.account_id, form.type, locale]);
+
+  const formSourceAccountOptions = useMemo(
+    () => formSourceAccountGroups.flatMap((g) => g.options),
+    [formSourceAccountGroups],
+  );
+
+  const formDestAccountGroups = useMemo(() => {
+    const includeIds: string[] = [];
+    if (editingTemplate?.to_account_id) includeIds.push(editingTemplate.to_account_id);
+    return buildGroupedAccountOptions(accounts, {
+      includeIds,
+      excludeIds: form.accountId ? [form.accountId] : undefined,
+    });
+  }, [accounts, editingTemplate?.to_account_id, form.accountId, locale]);
+
+  const formDestAccountOptions = useMemo(
+    () => formDestAccountGroups.flatMap((g) => g.options),
+    [formDestAccountGroups],
+  );
+
+  useEffect(() => {
+    if (!modalOpen || formSourceAccountOptions.length === 0) return;
+    if (!form.accountId || !formSourceAccountOptions.some((opt) => opt.id === form.accountId)) {
+      setForm((p) => ({ ...p, accountId: formSourceAccountOptions[0].id }));
+    }
+  }, [modalOpen, formSourceAccountOptions, form.accountId]);
+
+  useEffect(() => {
+    if (!modalOpen || form.type !== 'transfer') return;
+    if (!form.toAccountId || form.toAccountId === form.accountId) {
+      const nextDest = formDestAccountOptions[0]?.id ?? '';
+      if (nextDest !== form.toAccountId) {
+        setForm((p) => ({ ...p, toAccountId: nextDest, categoryId: '' }));
+      }
+    }
+  }, [modalOpen, form.type, form.accountId, form.toAccountId, formDestAccountOptions]);
 
   const formFromAcc = accountById.get(form.accountId) ?? null;
   const formToAcc = form.toAccountId ? (accountById.get(form.toAccountId) ?? null) : null;
@@ -816,18 +866,14 @@ export function RecurringPage() {
               <label htmlFor="tpl-account" className="mb-1 block text-xs font-medium text-slate-300">
                 {form.type === 'transfer' ? t('recurring.fromAccount') : t('common.account')}
               </label>
-              <select
+              <AccountCombobox
                 id="tpl-account"
+                required
+                groups={formSourceAccountGroups}
                 value={form.accountId}
-                onChange={(e) => setForm((p) => ({ ...p, accountId: e.target.value }))}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
-              >
-                {activeAccounts.map((acc) => (
-                  <option key={acc.id} value={acc.id}>
-                    {acc.name} ({acc.currency_unit.toUpperCase()})
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => setForm((p) => ({ ...p, accountId: val }))}
+                placeholder={t('quickAdd.selectAccount')}
+              />
             </div>
           </div>
 
@@ -836,20 +882,14 @@ export function RecurringPage() {
               <label htmlFor="tpl-to-account" className="mb-1 block text-xs font-medium text-slate-300">
                 {t('recurring.toAccount')}
               </label>
-              <select
+              <AccountCombobox
                 id="tpl-to-account"
+                required
+                groups={formDestAccountGroups}
                 value={form.toAccountId}
-                onChange={(e) => setForm((p) => ({ ...p, toAccountId: e.target.value, categoryId: '' }))}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-emerald-500"
-              >
-                {activeAccounts
-                  .filter((a) => a.id !== form.accountId)
-                  .map((acc) => (
-                    <option key={acc.id} value={acc.id}>
-                      {acc.name} ({acc.currency_unit.toUpperCase()} · {getAccountTypeLabel(acc.type, locale)})
-                    </option>
-                  ))}
-              </select>
+                onChange={(val) => setForm((p) => ({ ...p, toAccountId: val, categoryId: '' }))}
+                placeholder={t('quickAdd.selectAccount')}
+              />
             </div>
           )}
 
